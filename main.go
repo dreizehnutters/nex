@@ -1,9 +1,9 @@
 package main
 
 import (
-	"github.com/analog-substance/nex/cmd"
 	"github.com/analog-substance/util/cli/build_info"
 	"github.com/analog-substance/util/cli/updater/cobra_updater"
+	"github.com/dreizehnutters/nex/cmd"
 )
 
 var version = "v0.0.0"

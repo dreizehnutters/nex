@@ -433,12 +433,16 @@ func MergeFiles(paths []string, opts ...Option) (*Run, MergeStats, error) {
 	fileStats := make([]FileMergeStat, 0, len(paths))
 	skipped := 0
 	for _, path := range paths {
+		displayPath := path
+		if path == "-" {
+			displayPath = "<stdin>"
+		}
 		run, err := ParseRunFile(path)
 		if err != nil {
-			log.Printf("[!] Skipping %s: %v", path, err)
+			log.Printf("[!] Skipping %s: %v", displayPath, err)
 			skipped++
 			fileStats = append(fileStats, FileMergeStat{
-				Path:    path,
+				Path:    displayPath,
 				Skipped: true,
 				Error:   err.Error(),
 			})
@@ -459,7 +463,7 @@ func MergeFiles(paths []string, opts ...Option) (*Run, MergeStats, error) {
 			}
 		}
 		fileStats = append(fileStats, FileMergeStat{
-			Path:      path,
+			Path:      displayPath,
 			Hosts:     len(run.Hosts),
 			UniqueIPs: len(uniqueIPs),
 			UpHosts:   upCount,

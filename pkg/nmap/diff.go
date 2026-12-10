@@ -3,6 +3,8 @@ package nmap
 import (
 	"fmt"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -138,6 +140,31 @@ func DiffRuns(baseline, current *Run, opts DiffOptions) (*Run, DiffStats) {
 
 	out := buildDiffRunMetadata(baseline, current, mode, diffHosts)
 	return out, stats
+}
+
+// WriteDiffDir runs DiffRuns for all four modes (all, added, removed, changed) in one pass
+// against the already-merged baseline and current runs, writing all.xml, added.xml,
+// removed.xml, and changed.xml into outDir.
+func WriteDiffDir(baseline, current *Run, outDir string, opts DiffOptions) (DiffStats, error) {
+	if err := os.MkdirAll(outDir, 0755); err != nil {
+		return DiffStats{}, fmt.Errorf("creating output directory %q: %w", outDir, err)
+	}
+
+	modes := []DiffMode{DiffModeAll, DiffModeAdded, DiffModeRemoved, DiffModeChanged}
+	var allStats DiffStats
+	for _, m := range modes {
+		modeOpts := opts
+		modeOpts.Mode = m
+		diffRun, stats := DiffRuns(baseline, current, modeOpts)
+		if m == DiffModeAll {
+			allStats = stats
+		}
+		target := filepath.Join(outDir, string(m)+".xml")
+		if err := diffRun.ToFile(target); err != nil {
+			return allStats, fmt.Errorf("writing %s: %w", target, err)
+		}
+	}
+	return allStats, nil
 }
 
 func indexHostsByIP(r *Run) map[netip.Addr]*Host {

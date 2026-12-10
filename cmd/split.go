@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/analog-substance/nex/pkg/nmap"
+	"github.com/dreizehnutters/nex/pkg/nmap"
 	"github.com/spf13/cobra"
 )
 

@@ -5,7 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/analog-substance/nex/pkg/nmap"
+	"github.com/dreizehnutters/nex/pkg/nmap"
 	"github.com/spf13/cobra"
 )
 
@@ -30,10 +30,16 @@ Modes (--mode):
 Examples:
   nex diff baseline.xml current.xml -o diff.xml
   nex diff ./scans-jan/ ./scans-feb/ --mode removed -o improvements.xml
+  nex diff ./scans-jan/ ./scans-feb/ --out-dir ./deltas/
   nex diff --from old-tcp.xml,old-udp.xml --to new-tcp.xml,new-udp.xml -o diff.xml`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		fromInputs, _ := cmd.Flags().GetStringSlice("from")
 		toInputs, _ := cmd.Flags().GetStringSlice("to")
+		outDir, _ := cmd.Flags().GetString("out-dir")
+
+		if outDir != "" && (cmd.Flags().Changed("output") || cmd.Flags().Changed("mode")) {
+			return fmt.Errorf("--out-dir cannot be combined with --output or --mode")
+		}
 
 		if len(fromInputs) == 0 && len(toInputs) == 0 {
 			if len(args) != 2 {
@@ -54,6 +60,7 @@ Examples:
 		toInputs, _ := cmd.Flags().GetStringSlice("to")
 		modeRaw, _ := cmd.Flags().GetString("mode")
 		output, _ := cmd.Flags().GetString("output")
+		outDir, _ := cmd.Flags().GetString("out-dir")
 		ignoreScriptsRaw, _ := cmd.Flags().GetStringSlice("ignore-scripts")
 		noScriptDiff, _ := cmd.Flags().GetBool("no-script-diff")
 		includeClosed, _ := cmd.Flags().GetBool("include-closed")
@@ -64,9 +71,6 @@ Examples:
 			fromInputs = []string{args[0]}
 			toInputs = []string{args[1]}
 		}
-
-		mode, err := nmap.ParseDiffMode(modeRaw)
-		check(err)
 
 		baseFiles, err := nmap.ResolveInputFiles(fromInputs)
 		check(err)
@@ -85,18 +89,34 @@ Examples:
 			}
 		}
 
-		diffRun, stats := nmap.DiffRuns(baseRun, currRun, nmap.DiffOptions{
-			Mode:          mode,
+		diffOpts := nmap.DiffOptions{
 			IgnoreScripts: ignoreMap,
 			NoScriptDiff:  noScriptDiff,
 			IncludeClosed: includeClosed,
-		})
+		}
 
-		err = diffRun.ToFile(output)
-		check(err)
+		var stats nmap.DiffStats
+		if outDir != "" {
+			stats, err = nmap.WriteDiffDir(baseRun, currRun, outDir, diffOpts)
+			check(err)
+			if !quiet {
+				fmt.Fprintln(os.Stderr, stats.String())
+				fmt.Fprintf(os.Stderr, "Wrote all.xml, added.xml, removed.xml, changed.xml to %s\n", outDir)
+			}
+		} else {
+			mode, err := nmap.ParseDiffMode(modeRaw)
+			check(err)
+			diffOpts.Mode = mode
 
-		if !quiet {
-			fmt.Fprintln(os.Stderr, stats.String())
+			diffRun, s := nmap.DiffRuns(baseRun, currRun, diffOpts)
+			stats = s
+
+			err = diffRun.ToFile(output)
+			check(err)
+
+			if !quiet {
+				fmt.Fprintln(os.Stderr, stats.String())
+			}
 		}
 
 		if exitCode && stats.HasChanges() {
@@ -112,6 +132,7 @@ func init() {
 	diffCmd.Flags().StringSlice("to", []string{}, "Current XML file(s), glob(s), or directory(ies)")
 	diffCmd.Flags().StringP("mode", "m", "all", "Diff mode: all, added, removed, changed")
 	diffCmd.Flags().StringP("output", "o", "nmap-diff.xml", "Output path for diff XML (use '-' for stdout)")
+	diffCmd.Flags().String("out-dir", "", "Write all.xml, added.xml, removed.xml, and changed.xml into this directory in one pass")
 	diffCmd.Flags().StringSlice("ignore-scripts", []string{}, "NSE script IDs to ignore when diffing (e.g. clock-skew,ssl-date)")
 	diffCmd.Flags().Bool("no-script-diff", false, "Do not diff NSE script outputs (only hosts, ports, and services)")
 	diffCmd.Flags().Bool("include-closed", false, "Also include transitions between non-open port states")

@@ -400,8 +400,20 @@ func nmapCharsetReader(charset string, input io.Reader) (io.Reader, error) {
 	}
 }
 
-// ParseRunFile reads and parses an Nmap XML file.
+// ParseRunReader reads all Nmap XML bytes from r and parses them into a lossless Run.
+func ParseRunReader(r io.Reader) (*Run, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRun(data)
+}
+
+// ParseRunFile reads and parses an Nmap XML file (or os.Stdin when path == "-").
 func ParseRunFile(path string) (*Run, error) {
+	if path == "-" {
+		return ParseRunReader(os.Stdin)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err

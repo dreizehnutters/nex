@@ -63,4 +63,13 @@ func TestResolveInputFiles_GlobWithEmptyDirAndMissingLiteral(t *testing.T) {
 	if _, err := ResolveInputFiles([]string{f, filepath.Join(tmp, "typo-missing.xml")}); err == nil {
 		t.Fatalf("expected error for missing literal input file")
 	}
+
+	// Stdin sentinel "-" should be preserved and deduplicated.
+	stdinResolved, err := ResolveInputFiles([]string{"-", "-", f})
+	if err != nil {
+		t.Fatalf("ResolveInputFiles with stdin failed: %v", err)
+	}
+	if len(stdinResolved) != 2 || stdinResolved[0] != "-" || stdinResolved[1] != f {
+		t.Fatalf("unexpected stdin resolution: %+v", stdinResolved)
+	}
 }

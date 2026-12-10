@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/analog-substance/nex/pkg/nmap"
+	"github.com/dreizehnutters/nex/pkg/nmap"
 	"github.com/spf13/cobra"
 )
 
@@ -30,8 +30,12 @@ IPv4 and IPv6 hosts are kept separate; TCP, UDP, SCTP, and IP protocols are keye
 		noTCPWrapped, _ := cmd.Flags().GetBool("no-tcpwrapped")
 		includeCIDRsRaw, _ := cmd.Flags().GetStringSlice("include-cidr")
 		excludeCIDRsRaw, _ := cmd.Flags().GetStringSlice("exclude-cidr")
+		includeHosts, _ := cmd.Flags().GetStringSlice("include-host")
+		excludeHosts, _ := cmd.Flags().GetStringSlice("exclude-host")
 		includePorts, _ := cmd.Flags().GetIntSlice("include-ports")
 		excludePorts, _ := cmd.Flags().GetIntSlice("exclude-ports")
+		services, _ := cmd.Flags().GetStringSlice("service")
+		scripts, _ := cmd.Flags().GetStringSlice("script")
 		output, _ := cmd.Flags().GetString("output")
 		quiet, _ := cmd.Flags().GetBool("quiet")
 
@@ -75,11 +79,23 @@ IPv4 and IPv6 hosts are kept separate; TCP, UDP, SCTP, and IP protocols are keye
 		if len(excludeCIDRs) > 0 {
 			opts = append(opts, nmap.WithExcludeCIDRs(excludeCIDRs))
 		}
+		if len(includeHosts) > 0 {
+			opts = append(opts, nmap.WithIncludeHosts(includeHosts))
+		}
+		if len(excludeHosts) > 0 {
+			opts = append(opts, nmap.WithExcludeHosts(excludeHosts))
+		}
 		if len(includePorts) > 0 {
 			opts = append(opts, nmap.WithIncludePorts(includePorts))
 		}
 		if len(excludePorts) > 0 {
 			opts = append(opts, nmap.WithExcludePorts(excludePorts))
+		}
+		if len(services) > 0 {
+			opts = append(opts, nmap.WithServices(services))
+		}
+		if len(scripts) > 0 {
+			opts = append(opts, nmap.WithScripts(scripts))
 		}
 		if noTCPWrapped {
 			opts = append(opts, nmap.WithNoTCPWrapped())
@@ -118,7 +134,11 @@ func init() {
 	mergeCmd.Flags().Bool("no-tcpwrapped", false, "Exclude tcpwrapped ports")
 	mergeCmd.Flags().StringSlice("include-cidr", []string{}, "Keep only hosts within these CIDRs or IPs")
 	mergeCmd.Flags().StringSlice("exclude-cidr", []string{}, "Exclude hosts within these CIDRs or IPs")
+	mergeCmd.Flags().StringSlice("include-host", []string{}, "Keep only hosts whose hostname matches these glob patterns (e.g. '*.corp.local')")
+	mergeCmd.Flags().StringSlice("exclude-host", []string{}, "Exclude hosts whose hostname matches these glob patterns (e.g. '*.cloudfront.net')")
 	mergeCmd.Flags().IntSlice("include-ports", []int{}, "Keep only these port numbers")
 	mergeCmd.Flags().IntSlice("exclude-ports", []int{}, "Exclude these port numbers")
+	mergeCmd.Flags().StringSlice("service", []string{}, "Keep only ports matching these service names or globs (e.g. 'http*,smb')")
+	mergeCmd.Flags().StringSlice("script", []string{}, "Keep only ports/hosts with matching NSE script IDs or globs (e.g. 'smb-*,ssl-cert')")
 	mergeCmd.Flags().BoolP("quiet", "q", false, "Suppress merge stats summary on stderr")
 }

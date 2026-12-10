@@ -106,3 +106,77 @@ func TestView_IncludePortsWithOpenFilter(t *testing.T) {
 		t.Fatalf("expected 0 hosts when port 443 is closed under ViewOpenPorts, got %d", len(hosts))
 	}
 }
+
+func TestFormatOpenPortsSummary(t *testing.T) {
+	tcpSet := map[int]struct{}{443: {}, 22: {}, 80: {}}
+	udpSet := map[int]struct{}{161: {}, 53: {}}
+	otherSet := map[string]struct{}{"sctp/80": {}}
+
+	got := formatOpenPortsSummary(tcpSet, udpSet, otherSet)
+	want := "Open TCP ports: 22,80,443\nOpen UDP ports: 53,161\nOpen Other ports: sctp/80"
+	if got != want {
+		t.Fatalf("unexpected open ports summary:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestView_GetOpenPortsStringAndPortSummaries(t *testing.T) {
+	xmlData := `<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap" start="1700001000" xmloutputversion="1.05">
+  <host>
+    <status state="up"/>
+    <address addr="10.0.0.1" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="80"><state state="open"/><service name="http"/></port>
+      <port protocol="tcp" portid="443"><state state="open"/><service name="http" tunnel="ssl"/></port>
+      <port protocol="udp" portid="53"><state state="open"/><service name="domain"/></port>
+    </ports>
+  </host>
+  <host>
+    <status state="up"/>
+    <address addr="10.0.0.2" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="443"><state state="open"/><service name="https"/></port>
+      <port protocol="tcp" portid="9999"><state state="open"/><service name="tcpwrapped"/></port>
+    </ports>
+  </host>
+</nmaprun>`
+
+	run, err := ParseRun([]byte(xmlData))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+
+	v := NewNmapView(run)
+	// Mixed TCP + UDP uses Nmap T:/U: format.
+	if got := v.GetOpenPortsString(IgnoreTCPWrapped); got != "T:80,443,U:53" {
+		t.Fatalf("expected T:80,443,U:53, got %q", got)
+	}
+
+	// Single protocol filter returns plain comma-separated list.
+	v.SetProtocols([]string{"tcp"})
+	if got := v.GetOpenPortsString(IgnoreTCPWrapped); got != "80,443" {
+		t.Fatalf("expected 80,443 for --tcp, got %q", got)
+	}
+
+	// Port summaries (--by-port) groups 443/tcp across both hosts as https.
+	v.SetProtocols(nil)
+	summaries := v.GetPortSummaries(IgnoreTCPWrapped)
+	if len(summaries) != 3 {
+		t.Fatalf("expected 3 port summaries (80/tcp, 443/tcp, 53/udp), got %d: %+v", len(summaries), summaries)
+	}
+	found443 := false
+	for _, s := range summaries {
+		if s.Port == 443 && s.Protocol == "tcp" {
+			found443 = true
+			if len(s.Hosts) != 2 {
+				t.Fatalf("expected 2 hosts on 443/tcp, got %d", len(s.Hosts))
+			}
+			if len(s.Services) != 1 || s.Services[0] != "https" {
+				t.Fatalf("expected service [https] on 443/tcp, got %+v", s.Services)
+			}
+		}
+	}
+	if !found443 {
+		t.Fatalf("443/tcp missing from port summaries: %+v", summaries)
+	}
+}

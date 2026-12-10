@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/analog-substance/nex/pkg/nmap"
+	"github.com/dreizehnutters/nex/pkg/nmap"
 	"github.com/spf13/cobra"
 )
 
@@ -37,9 +37,14 @@ var viewCmd = &cobra.Command{
 		includePrivate, _ := cmd.Flags().GetBool("private")
 		listIPs, _ := cmd.Flags().GetBool("ips")
 		listHostnames, _ := cmd.Flags().GetBool("hostnames")
+		portsOnly, _ := cmd.Flags().GetBool("ports-only")
+		byPort, _ := cmd.Flags().GetBool("by-port")
 		jsonOutput, _ := cmd.Flags().GetBool("json")
 		openOnly, _ := cmd.Flags().GetBool("open")
 		upOnly, _ := cmd.Flags().GetBool("up")
+		tcpOnly, _ := cmd.Flags().GetBool("tcp")
+		udpOnly, _ := cmd.Flags().GetBool("udp")
+		sctpOnly, _ := cmd.Flags().GetBool("sctp")
 		noTCPWrapped, _ := cmd.Flags().GetBool("no-tcpwrapped")
 		excludePorts, _ := cmd.Flags().GetIntSlice("exclude-ports")
 		includePorts, _ := cmd.Flags().GetIntSlice("include-ports")
@@ -54,6 +59,19 @@ var viewCmd = &cobra.Command{
 
 		nmapView.SetExcludePorts(excludePorts)
 		nmapView.SetIncludePorts(includePorts)
+		var protos []string
+		if tcpOnly {
+			protos = append(protos, "tcp")
+		}
+		if udpOnly {
+			protos = append(protos, "udp")
+		}
+		if sctpOnly {
+			protos = append(protos, "sctp")
+		}
+		if len(protos) > 0 {
+			nmapView.SetProtocols(protos)
+		}
 
 		if len(excludeThings) > 0 || len(includeThings) > 0 {
 			normExclude := normalizeTargets(excludeThings)
@@ -105,6 +123,11 @@ var viewCmd = &cobra.Command{
 			return
 		}
 
+		if portsOnly {
+			nmapView.PrintPortsOnly(viewOptions)
+			return
+		}
+
 		if listHostnames || listIPs {
 			if listHostnames {
 				viewOptions = viewOptions | nmap.ListHostnames
@@ -118,6 +141,13 @@ var viewCmd = &cobra.Command{
 		}
 
 		sortBy, _ := cmd.Flags().GetString("sort-by")
+		if byPort {
+			if !cmd.Flags().Changed("sort-by") {
+				sortBy = "Count;dsc"
+			}
+			nmapView.PrintByPortTable(sortBy, viewOptions)
+			return
+		}
 		// no options specified
 		nmapView.PrintTable(sortBy, viewOptions)
 
@@ -126,9 +156,14 @@ var viewCmd = &cobra.Command{
 
 func init() {
 	RootCmd.AddCommand(viewCmd)
-	viewCmd.Flags().String("sort-by", "Hostnames;asc", "Sort by the specified column. Format: column[;(asc|dsc)]")
+	viewCmd.Flags().String("sort-by", "Hostnames;asc", "Sort by column. Format: column[;(asc|dsc)] (host table: IP, Hostnames, TCP, UDP; --by-port: Port, Proto, Service, Count)")
 	viewCmd.Flags().Bool("open", false, "Show only hosts with open ports")
 	viewCmd.Flags().Bool("up", false, "Show only hosts that are up")
+	viewCmd.Flags().Bool("tcp", false, "Show only TCP ports")
+	viewCmd.Flags().Bool("udp", false, "Show only UDP ports")
+	viewCmd.Flags().Bool("sctp", false, "Show only SCTP ports")
+	viewCmd.Flags().Bool("by-port", false, "Group output by open port/service (PORT | PROTO | SERVICE | COUNT | HOSTS)")
+	viewCmd.Flags().Bool("ports-only", false, "Just print comma-separated open ports (for nmap -p)")
 	viewCmd.Flags().Bool("hostnames", false, "Just list hostnames")
 	viewCmd.Flags().Bool("private", false, "Only show hosts with private IPs")
 	viewCmd.Flags().Bool("public", false, "Only show hosts with public IPs")
@@ -137,7 +172,7 @@ func init() {
 	viewCmd.Flags().Bool("no-tcpwrapped", false, "Do not show TCPWrapped ports")
 	viewCmd.Flags().IntSlice("exclude-ports", []int{}, "Exclude these ports from the output")
 	viewCmd.Flags().IntSlice("include-ports", []int{}, "Include these ports from the output")
-	viewCmd.Flags().StringSlice("exclude", []string{}, "exclude")
-	viewCmd.Flags().StringSlice("include", []string{}, "include")
+	viewCmd.Flags().StringSlice("exclude", []string{}, "Exclude matching hostnames or IP addresses")
+	viewCmd.Flags().StringSlice("include", []string{}, "Include only matching hostnames or IP addresses")
 
 }

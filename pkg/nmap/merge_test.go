@@ -595,3 +595,72 @@ func TestMerge_IPv6LinkLocalZoneCIDRFilter(t *testing.T) {
 		t.Fatalf("expected zoned link-local host to be included by fe80::/10, got %+v", included.Hosts)
 	}
 }
+
+func TestMerge_SliceByServiceScriptAndHostnameGlob(t *testing.T) {
+	raw := `<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap" start="1700001000" xmloutputversion="1.05">
+  <host>
+    <status state="up"/>
+    <address addr="10.0.0.1" addrtype="ipv4"/>
+    <hostnames><hostname name="web01.corp.local" type="PTR"/></hostnames>
+    <ports>
+      <port protocol="tcp" portid="8443">
+        <state state="open"/>
+        <service name="http" tunnel="ssl"/>
+        <script id="ssl-cert" output="CN=web01.corp.local"/>
+      </port>
+      <port protocol="tcp" portid="22">
+        <state state="open"/>
+        <service name="ssh"/>
+      </port>
+    </ports>
+  </host>
+  <host>
+    <status state="up"/>
+    <address addr="10.0.0.2" addrtype="ipv4"/>
+    <hostnames><hostname name="cdn.cloudfront.net" type="PTR"/></hostnames>
+    <ports>
+      <port protocol="tcp" portid="445">
+        <state state="open"/>
+        <service name="microsoft-ds"/>
+      </port>
+    </ports>
+    <hostscript>
+      <script id="smb-os-discovery" output="Windows Server"/>
+    </hostscript>
+  </host>
+</nmaprun>`
+
+	r, err := ParseRun([]byte(raw))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+
+	// Hostname include/exclude glob.
+	incHost, _, err := MergeRuns([]*Run{r}, WithIncludeHosts([]string{"*.corp.local"}))
+	if err != nil || len(incHost.Hosts) != 1 || incHost.Hosts[0].Addresses[0].Addr != "10.0.0.1" {
+		t.Fatalf("include-host failed: err=%v hosts=%+v", err, incHost)
+	}
+	excHost, _, err := MergeRuns([]*Run{r}, WithExcludeHosts([]string{"*.cloudfront.net"}))
+	if err != nil || len(excHost.Hosts) != 1 || excHost.Hosts[0].Addresses[0].Addr != "10.0.0.1" {
+		t.Fatalf("exclude-host failed: err=%v hosts=%+v", err, excHost)
+	}
+
+	// Service filter: "https" catches http with tunnel="ssl".
+	httpsOnly, _, err := MergeRuns([]*Run{r}, WithServices([]string{"https"}))
+	if err != nil || len(httpsOnly.Hosts) != 1 || len(httpsOnly.Hosts[0].PortList()) != 1 || httpsOnly.Hosts[0].PortList()[0].ID != 8443 {
+		t.Fatalf("service https filter failed: err=%v hosts=%+v", err, httpsOnly)
+	}
+
+	// Script filter matching both port scripts (ssl-*) and host scripts (smb-*).
+	scripted, _, err := MergeRuns([]*Run{r}, WithScripts([]string{"ssl-*", "smb-*"}))
+	if err != nil || len(scripted.Hosts) != 2 {
+		t.Fatalf("script filter expected 2 hosts (port script + host script), got err=%v len=%d", err, len(scripted.Hosts))
+	}
+	if len(scripted.Hosts[0].PortList()) != 1 || scripted.Hosts[0].PortList()[0].ID != 8443 {
+		t.Fatalf("expected only port 8443 on host 0, got %+v", scripted.Hosts[0].PortList())
+	}
+	if len(scripted.Hosts[1].HostScriptList()) != 1 || scripted.Hosts[1].HostScriptList()[0].ID != "smb-os-discovery" {
+		t.Fatalf("expected smb-os-discovery hostscript preserved on host 1, got %+v", scripted.Hosts[1].HostScriptList())
+	}
+}

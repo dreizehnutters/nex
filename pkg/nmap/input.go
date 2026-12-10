@@ -59,6 +59,15 @@ func ResolveInputFiles(inputs []string) ([]string, error) {
 			continue
 		}
 
+		// Preserve "-" as stdin sentinel (deduplicated).
+		if pattern == "-" {
+			if _, exists := seen["-"]; !exists {
+				seen["-"] = struct{}{}
+				resolved = append(resolved, "-")
+			}
+			continue
+		}
+
 		// Direct path check first (handles literal paths and directories).
 		info, statErr := os.Stat(pattern)
 		if statErr == nil {

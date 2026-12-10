@@ -11,10 +11,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/analog-substance/nex/pkg/dns_guard_rail"
 	"github.com/analog-substance/util/set"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/lipgloss/table"
+	"github.com/dreizehnutters/nex/pkg/dns_guard_rail"
 )
 
 type ViewOptions int32
@@ -35,6 +35,7 @@ type View struct {
 	hosts        []*Host
 	excludePorts []int
 	includePorts []int
+	protocols    map[string]struct{}
 }
 
 func NewNmapView(run *Run) *View {
@@ -61,6 +62,28 @@ func (v *View) SetExcludePorts(ports []int) {
 
 func (v *View) SetIncludePorts(ports []int) {
 	v.includePorts = ports
+}
+
+func (v *View) SetProtocols(protos []string) {
+	if len(protos) == 0 {
+		v.protocols = nil
+		return
+	}
+	m := make(map[string]struct{}, len(protos))
+	for _, p := range protos {
+		if t := strings.ToLower(strings.TrimSpace(p)); t != "" {
+			m[t] = struct{}{}
+		}
+	}
+	v.protocols = m
+}
+
+func (v *View) allowsProtocol(proto string) bool {
+	if len(v.protocols) == 0 {
+		return true
+	}
+	_, ok := v.protocols[strings.ToLower(strings.TrimSpace(proto))]
+	return ok
 }
 
 func (v *View) GetHosts() []*Host {
@@ -324,11 +347,13 @@ func (v *View) PrintTable(sortByArg string, options ViewOptions) {
 		tcpStr    string
 		udpStr    string
 		otherStr  string
-		hasOther  bool
 	}
 
 	var rows []tableRow
 	anyOther := false
+	allTCPSet := make(map[int]struct{})
+	allUDPSet := make(map[int]struct{})
+	allOtherSet := make(map[string]struct{})
 	for _, h := range v.GetHostsWithOptions(options) {
 		ips := h.IPAddresses()
 		sort.Slice(ips, func(i, j int) bool {
@@ -353,6 +378,9 @@ func (v *View) PrintTable(sortByArg string, options ViewOptions) {
 			if !portIsOpen(&p) {
 				continue
 			}
+			if !v.allowsProtocol(p.Protocol) {
+				continue
+			}
 			hadOpenPorts = true
 			port := int(p.ID)
 
@@ -375,6 +403,9 @@ func (v *View) PrintTable(sortByArg string, options ViewOptions) {
 			}
 		}
 
+		if len(v.protocols) > 0 && len(tcp) == 0 && len(udp) == 0 && len(other) == 0 {
+			continue
+		}
 		if ignoreTCPWrapped && hadOpenPorts && len(tcp) == 0 && len(udp) == 0 && len(other) == 0 {
 			continue
 		}
@@ -382,6 +413,15 @@ func (v *View) PrintTable(sortByArg string, options ViewOptions) {
 		sort.Ints(tcp)
 		sort.Ints(udp)
 		sort.Strings(other)
+		for _, port := range tcp {
+			allTCPSet[port] = struct{}{}
+		}
+		for _, port := range udp {
+			allUDPSet[port] = struct{}{}
+		}
+		for _, op := range other {
+			allOtherSet[op] = struct{}{}
+		}
 		if len(other) > 0 {
 			anyOther = true
 		}
@@ -400,7 +440,6 @@ func (v *View) PrintTable(sortByArg string, options ViewOptions) {
 			tcpStr:    wrapPorts(tcp, portColumnWidth),
 			udpStr:    wrapPorts(udp, portColumnWidth),
 			otherStr:  strings.Join(other, ","),
-			hasOther:  len(other) > 0,
 		})
 	}
 
@@ -482,6 +521,367 @@ func (v *View) PrintTable(sortByArg string, options ViewOptions) {
 		})
 
 	fmt.Println(ct)
+
+	if summary := formatOpenPortsSummary(allTCPSet, allUDPSet, allOtherSet); summary != "" {
+		fmt.Println(summary)
+	}
+}
+
+func formatOpenPortsSummary(tcpSet, udpSet map[int]struct{}, otherSet map[string]struct{}) string {
+	var lines []string
+	if len(tcpSet) > 0 {
+		ports := make([]int, 0, len(tcpSet))
+		for p := range tcpSet {
+			ports = append(ports, p)
+		}
+		sort.Ints(ports)
+		lines = append(lines, "Open TCP ports: "+joinInts(ports, ","))
+	}
+	if len(udpSet) > 0 {
+		ports := make([]int, 0, len(udpSet))
+		for p := range udpSet {
+			ports = append(ports, p)
+		}
+		sort.Ints(ports)
+		lines = append(lines, "Open UDP ports: "+joinInts(ports, ","))
+	}
+	if len(otherSet) > 0 {
+		ports := make([]string, 0, len(otherSet))
+		for p := range otherSet {
+			ports = append(ports, p)
+		}
+		sort.Strings(ports)
+		lines = append(lines, "Open Other ports: "+strings.Join(ports, ","))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func joinInts(nums []int, sep string) string {
+	parts := make([]string, len(nums))
+	for i, n := range nums {
+		parts[i] = fmt.Sprint(n)
+	}
+	return strings.Join(parts, sep)
+}
+
+// GetOpenPortsString returns all unique open ports matching the view filters as a
+// comma-separated string ready for nmap -p. When multiple protocols are present
+// (e.g., TCP and UDP without a protocol filter), Nmap's T:/U:/S: prefixes are used.
+func (v *View) GetOpenPortsString(options ViewOptions) string {
+	ignoreTCPWrapped := options&IgnoreTCPWrapped != 0
+	tcpSet := make(map[int]struct{})
+	udpSet := make(map[int]struct{})
+	sctpSet := make(map[int]struct{})
+	otherSet := make(map[int]struct{})
+
+	for _, h := range v.GetHostsWithOptions(options) {
+		for _, p := range h.PortList() {
+			if !portIsOpen(&p) || !v.allowsProtocol(p.Protocol) {
+				continue
+			}
+			port := int(p.ID)
+			if slices.Contains(v.excludePorts, port) {
+				continue
+			}
+			if len(v.includePorts) > 0 && !slices.Contains(v.includePorts, port) {
+				continue
+			}
+			proto := strings.ToLower(p.Protocol)
+			if proto == "tcp" && ignoreTCPWrapped && strings.EqualFold(p.ServiceName(), "tcpwrapped") {
+				continue
+			}
+			switch proto {
+			case "tcp":
+				tcpSet[port] = struct{}{}
+			case "udp":
+				udpSet[port] = struct{}{}
+			case "sctp":
+				sctpSet[port] = struct{}{}
+			default:
+				otherSet[port] = struct{}{}
+			}
+		}
+	}
+
+	toSorted := func(m map[int]struct{}) []int {
+		out := make([]int, 0, len(m))
+		for k := range m {
+			out = append(out, k)
+		}
+		sort.Ints(out)
+		return out
+	}
+
+	tcp := toSorted(tcpSet)
+	udp := toSorted(udpSet)
+	sctp := toSorted(sctpSet)
+	other := toSorted(otherSet)
+
+	activeCount := 0
+	for _, s := range [][]int{tcp, udp, sctp, other} {
+		if len(s) > 0 {
+			activeCount++
+		}
+	}
+	if activeCount == 0 {
+		return ""
+	}
+	if activeCount == 1 {
+		for _, s := range [][]int{tcp, udp, sctp, other} {
+			if len(s) > 0 {
+				return joinInts(s, ",")
+			}
+		}
+	}
+
+	var parts []string
+	if len(tcp) > 0 {
+		parts = append(parts, "T:"+joinInts(tcp, ","))
+	}
+	if len(udp) > 0 {
+		parts = append(parts, "U:"+joinInts(udp, ","))
+	}
+	if len(sctp) > 0 {
+		parts = append(parts, "S:"+joinInts(sctp, ","))
+	}
+	if len(other) > 0 {
+		parts = append(parts, joinInts(other, ","))
+	}
+	return strings.Join(parts, ",")
+}
+
+// PrintPortsOnly prints the comma-separated open ports string to stdout (nothing if empty).
+func (v *View) PrintPortsOnly(options ViewOptions) {
+	if out := v.GetOpenPortsString(options); out != "" {
+		fmt.Println(out)
+	}
+}
+
+// PortSummary holds a single row of the --by-port grouped view.
+type PortSummary struct {
+	Port     uint16
+	Protocol string
+	Services []string
+	Hosts    []netip.Addr
+}
+
+// GetPortSummaries groups open ports across all filtered hosts by (protocol, portid).
+func (v *View) GetPortSummaries(options ViewOptions) []PortSummary {
+	ignoreTCPWrapped := options&IgnoreTCPWrapped != 0
+	type agg struct {
+		proto    string
+		port     uint16
+		services map[string]struct{}
+		hosts    map[netip.Addr]struct{}
+	}
+	byKey := make(map[portKey]*agg)
+
+	for _, h := range v.GetHostsWithOptions(options) {
+		ip, _, hasIP := h.PrimaryIP()
+		if !hasIP {
+			continue
+		}
+		for _, p := range h.PortList() {
+			if !portIsOpen(&p) || !v.allowsProtocol(p.Protocol) {
+				continue
+			}
+			port := int(p.ID)
+			if slices.Contains(v.excludePorts, port) {
+				continue
+			}
+			if len(v.includePorts) > 0 && !slices.Contains(v.includePorts, port) {
+				continue
+			}
+			proto := strings.ToLower(strings.TrimSpace(p.Protocol))
+			if proto == "" {
+				proto = "tcp"
+			}
+			if proto == "tcp" && ignoreTCPWrapped && strings.EqualFold(p.ServiceName(), "tcpwrapped") {
+				continue
+			}
+
+			k := portKey{proto: proto, id: p.ID}
+			entry, ok := byKey[k]
+			if !ok {
+				entry = &agg{
+					proto:    proto,
+					port:     p.ID,
+					services: make(map[string]struct{}),
+					hosts:    make(map[netip.Addr]struct{}),
+				}
+				byKey[k] = entry
+			}
+			entry.hosts[ip] = struct{}{}
+			if svc := strings.TrimSpace(p.ServiceName()); svc != "" {
+				if p.Service != nil && strings.EqualFold(p.Service.Tunnel, "ssl") && strings.HasPrefix(svc, "http") {
+					svc = "https"
+				}
+				entry.services[svc] = struct{}{}
+			}
+		}
+	}
+
+	summaries := make([]PortSummary, 0, len(byKey))
+	for _, entry := range byKey {
+		svcs := make([]string, 0, len(entry.services))
+		for s := range entry.services {
+			svcs = append(svcs, s)
+		}
+		sort.Strings(svcs)
+
+		hosts := make([]netip.Addr, 0, len(entry.hosts))
+		for ip := range entry.hosts {
+			hosts = append(hosts, ip)
+		}
+		sort.Slice(hosts, func(i, j int) bool {
+			return CompareAddr(hosts[i], hosts[j]) < 0
+		})
+
+		summaries = append(summaries, PortSummary{
+			Port:     entry.port,
+			Protocol: entry.proto,
+			Services: svcs,
+			Hosts:    hosts,
+		})
+	}
+	return summaries
+}
+
+// PrintByPortTable renders a port/service-grouped summary table (PORT | PROTO | SERVICE | COUNT | HOSTS).
+func (v *View) PrintByPortTable(sortByArg string, options ViewOptions) {
+	summaries := v.GetPortSummaries(options)
+
+	parts := strings.Split(sortByArg, ";")
+	sortCol := strings.ToLower(strings.TrimSpace(parts[0]))
+	sortAsc := true
+	if len(parts) > 1 && strings.EqualFold(strings.TrimSpace(parts[1]), "dsc") {
+		sortAsc = false
+	}
+
+	sort.SliceStable(summaries, func(i, j int) bool {
+		a, b := summaries[i], summaries[j]
+		var cmp int
+		switch sortCol {
+		case "port":
+			if a.Port != b.Port {
+				if a.Port < b.Port {
+					cmp = -1
+				} else {
+					cmp = 1
+				}
+			} else {
+				cmp = ProtocolOrder(a.Protocol) - ProtocolOrder(b.Protocol)
+			}
+		case "proto", "protocol":
+			cmp = ProtocolOrder(a.Protocol) - ProtocolOrder(b.Protocol)
+			if cmp == 0 && a.Port != b.Port {
+				if a.Port < b.Port {
+					cmp = -1
+				} else {
+					cmp = 1
+				}
+			}
+		case "service":
+			sa, sb := strings.Join(a.Services, ","), strings.Join(b.Services, ",")
+			cmp = strings.Compare(sa, sb)
+		case "count":
+			if len(a.Hosts) != len(b.Hosts) {
+				if len(a.Hosts) < len(b.Hosts) {
+					cmp = -1
+				} else {
+					cmp = 1
+				}
+			}
+		default:
+			if len(a.Hosts) != len(b.Hosts) {
+				if len(a.Hosts) < len(b.Hosts) {
+					cmp = -1
+				} else {
+					cmp = 1
+				}
+			}
+		}
+		if cmp == 0 {
+			if po := ProtocolOrder(a.Protocol) - ProtocolOrder(b.Protocol); po != 0 {
+				return po < 0
+			}
+			return a.Port < b.Port
+		}
+		if sortAsc {
+			return cmp < 0
+		}
+		return cmp > 0
+	})
+
+	re := lipgloss.NewRenderer(os.Stdout)
+	baseStyle := re.NewStyle().Padding(0, 1)
+	headerStyle := baseStyle.Foreground(lipgloss.Color("252")).Bold(true)
+
+	allTCPSet := make(map[int]struct{})
+	allUDPSet := make(map[int]struct{})
+	allOtherSet := make(map[string]struct{})
+
+	rows := make([][]string, 0, len(summaries))
+	for _, s := range summaries {
+		switch s.Protocol {
+		case "tcp":
+			allTCPSet[int(s.Port)] = struct{}{}
+		case "udp":
+			allUDPSet[int(s.Port)] = struct{}{}
+		default:
+			allOtherSet[fmt.Sprintf("%s/%d", s.Protocol, s.Port)] = struct{}{}
+		}
+		hostStrs := make([]string, len(s.Hosts))
+		for i, ip := range s.Hosts {
+			hostStrs[i] = ip.String()
+		}
+		rows = append(rows, []string{
+			fmt.Sprint(s.Port),
+			strings.ToUpper(s.Protocol),
+			strings.Join(s.Services, ","),
+			fmt.Sprint(len(s.Hosts)),
+			wrapStrings(hostStrs, 60),
+		})
+	}
+
+	ct := table.New().
+		Border(lipgloss.NormalBorder()).
+		BorderStyle(re.NewStyle().Foreground(lipgloss.Color("238"))).
+		Headers("PORT", "PROTO", "SERVICE", "COUNT", "HOSTS").
+		Rows(rows...).
+		StyleFunc(func(row, col int) lipgloss.Style {
+			if row == 0 {
+				return headerStyle
+			}
+			if row%2 == 0 {
+				return baseStyle.Foreground(lipgloss.Color("245"))
+			}
+			return baseStyle.Foreground(lipgloss.Color("252"))
+		})
+
+	fmt.Println(ct)
+
+	if summary := formatOpenPortsSummary(allTCPSet, allUDPSet, allOtherSet); summary != "" {
+		fmt.Println(summary)
+	}
+}
+
+func wrapStrings(items []string, maxWidth int) string {
+	var lines []string
+	for _, item := range items {
+		if len(lines) == 0 {
+			lines = append(lines, item)
+			continue
+		}
+		cur := len(lines) - 1
+		next := ", " + item
+		if len(lines[cur])+len(next) <= maxWidth {
+			lines[cur] += next
+		} else {
+			lines = append(lines, item)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func wrapPorts(ports []int, portColumnWidth int) string {

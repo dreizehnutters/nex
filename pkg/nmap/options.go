@@ -14,8 +14,12 @@ type Options struct {
 	protocols    map[string]struct{}
 	includeCIDRs []netip.Prefix
 	excludeCIDRs []netip.Prefix
+	includeHosts []string
+	excludeHosts []string
 	includePorts map[uint16]struct{}
 	excludePorts map[uint16]struct{}
+	services     []string
+	scripts      []string
 	noTCPWrapped bool
 }
 
@@ -109,6 +113,46 @@ func WithExcludePorts(ports []int) Option {
 func WithNoTCPWrapped() Option {
 	return func(o *Options) {
 		o.noTCPWrapped = true
+	}
+}
+
+func WithIncludeHosts(patterns []string) Option {
+	return func(o *Options) {
+		for _, p := range patterns {
+			if t := strings.ToLower(strings.TrimSpace(p)); t != "" {
+				o.includeHosts = append(o.includeHosts, t)
+			}
+		}
+	}
+}
+
+func WithExcludeHosts(patterns []string) Option {
+	return func(o *Options) {
+		for _, p := range patterns {
+			if t := strings.ToLower(strings.TrimSpace(p)); t != "" {
+				o.excludeHosts = append(o.excludeHosts, t)
+			}
+		}
+	}
+}
+
+func WithServices(patterns []string) Option {
+	return func(o *Options) {
+		for _, p := range patterns {
+			if t := strings.ToLower(strings.TrimSpace(p)); t != "" {
+				o.services = append(o.services, t)
+			}
+		}
+	}
+}
+
+func WithScripts(patterns []string) Option {
+	return func(o *Options) {
+		for _, p := range patterns {
+			if t := strings.ToLower(strings.TrimSpace(p)); t != "" {
+				o.scripts = append(o.scripts, t)
+			}
+		}
 	}
 }
 

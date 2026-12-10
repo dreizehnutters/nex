@@ -1,4 +1,4 @@
-module github.com/analog-substance/nex
+module github.com/dreizehnutters/nex
 
 go 1.23.0
 

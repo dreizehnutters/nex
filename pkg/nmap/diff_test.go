@@ -1,6 +1,8 @@
 package nmap
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -209,6 +211,59 @@ func TestDiffRuns_IncludeClosedValidStateAndStructuredScriptDiff(t *testing.T) {
 	for _, p := range diffRun.Hosts[0].PortList() {
 		if p.State.State == "absent" {
 			t.Fatalf("emitted invalid Nmap port state 'absent' for port %d", p.ID)
+		}
+	}
+}
+
+func TestWriteDiffDir_EmitsAllFourXMLFiles(t *testing.T) {
+	baseXML := `<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap" start="1700001000" xmloutputversion="1.05">
+  <host>
+    <status state="up"/>
+    <address addr="10.0.0.1" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="22"><state state="open"/><service name="ssh" product="OpenSSH" version="8.2"/></port>
+      <port protocol="tcp" portid="445"><state state="open"/><service name="microsoft-ds"/></port>
+    </ports>
+  </host>
+</nmaprun>`
+
+	currXML := `<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap" start="1700002000" xmloutputversion="1.05">
+  <host>
+    <status state="up"/>
+    <address addr="10.0.0.1" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="22"><state state="open"/><service name="ssh" product="OpenSSH" version="9.6"/></port>
+      <port protocol="tcp" portid="80"><state state="open"/><service name="http"/></port>
+    </ports>
+  </host>
+</nmaprun>`
+
+	baseRun, _ := ParseRun([]byte(baseXML))
+	currRun, _ := ParseRun([]byte(currXML))
+
+	outDir := filepath.Join(t.TempDir(), "deltas")
+	stats, err := WriteDiffDir(baseRun, currRun, outDir, DiffOptions{})
+	if err != nil {
+		t.Fatalf("WriteDiffDir: %v", err)
+	}
+	if stats.PortsAdded != 1 || stats.PortsRemoved != 1 || stats.PortsChanged != 1 {
+		t.Fatalf("unexpected stats: %+v", stats)
+	}
+
+	for _, name := range []string{"all.xml", "added.xml", "removed.xml", "changed.xml"} {
+		p := filepath.Join(outDir, name)
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("expected %s to exist: %v", name, err)
+		}
+		parsed, err := ParseRun(data)
+		if err != nil {
+			t.Fatalf("%s failed XML parse: %v", name, err)
+		}
+		if len(parsed.Hosts) != 1 {
+			t.Fatalf("%s expected 1 host, got %d", name, len(parsed.Hosts))
 		}
 	}
 }

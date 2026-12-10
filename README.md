@@ -1,58 +1,216 @@
 # Nex
 
-Nex is an Nmap XML companion CLI (built to pair cleanly with [NmapView](https://nmapview.github.io/)) that merges, diffs, splits, and queries Nmap scans across IPv4, IPv6, TCP, UDP, and SCTP.
+Nex is an Nmap XML companion CLI (built to pair cleanly with [NmapView](https://nmapview.github.io/)) for lossless multi-scan merging, XML diffing over time, quick terminal inspection, URL extraction, and scan splitting across IPv4, IPv6, TCP, UDP, and SCTP.
 
 ## Installation
 
-Nex requires Go 1.23+
+Nex requires Go 1.23+.
+
+### Install directly with `go install`
 ```bash
-go install github.com/analog-substance/nex@latest
+go install github.com/dreizehnutters/nex@latest
 ```
 
-## Key Features
-
-- **Maximum-Information Merge (`nex merge`)**:
-  - Lossless Nmap XML output preserving multiple `<scaninfo>` blocks (TCP + UDP + SCTP), nested NSE `<script>` `<table>`/`<elem>` structures, `<cpe>` tags, `<hostscript>`, and recomputed `<runstats>`.
-  - Combines partial scans to maximize information (e.g., a bare port scan of `445/tcp` + a `-sV -sC` scan of `445/tcp` always outputs the full service info and scripts regardless of scan order). On full parity, the newer scan wins.
-  - Properly handles **IPv4**, **IPv6** (canonicalized and kept separate from IPv4 so per-family exposure is never lost), MAC addresses, and **TCP/UDP/SCTP/IP** protocols independently.
-  - Smart inputs: accepts XML files, globs, and directories (recursively discovering `*.xml`), with merge-time filters (`--up`, `--open`, `--ipv4`, `--ipv6`, `--tcp`, `--udp`, `--include-cidr`, `--exclude-cidr`, `--include-ports`, `--exclude-ports`, `--no-tcpwrapped`) and concise merge stats on `stderr`.
-- **XML Diffing (`nex diff`)**:
-  - Compares a baseline scan set against a current scan set and outputs a valid, NmapView-ready Nmap XML file showing regressions (`[ADDED]`), improvements (`[IMPROVED]`), and service/script changes (`[CHANGED]`).
-  - Supports `--mode all|added|removed|changed`, `--ignore-scripts`, `--no-script-diff`, `--include-closed`, and `--exit-code`.
-
-## Usage
-
-### Merge scans for NmapView
+### Or build from source
 ```bash
-# Merge an entire directory of TCP/UDP/IPv4/IPv6 XML scans
+git clone https://github.com/dreizehnutters/nex.git
+cd nex
+
+# Build a local binary in the repo directory
+go build -o nex .
+
+# Or install into your $PATH ($GOPATH/bin/nex)
+go install .
+```
+
+*(If `nex` isn't found after `go install`, make sure `$(go env GOPATH)/bin` is on your `PATH`.)*
+
+---
+
+## Core Workflow with NmapView
+
+A typical multi-pass assessment produces many separate Nmap XML files (fast TCP discovery with `-n`, targeted `-sV -sC` script scans, UDP scans, IPv6 scans, hostname scans, and retest scans weeks later).
+
+1. **Merge all scans into one lossless XML** with `nex merge` (combining all ports, hostnames, MAC/vendor info, service versions, CPEs, and NSE scripts without losing older detail to newer bare scans).
+2. **Open the merged XML in [NmapView](https://nmapview.github.io/)** for interactive triage, charts, and reporting.
+3. **Track remediation & drift over time** with `nex diff`, emitting valid NmapView-compatible XML files for regressions, improvements, or changes.
+
+---
+
+## Commands & Examples
+
+### `nex merge` — Maximum-Information XML Merge
+
+Accepts individual XML files, globs, and directories (walked recursively for `*.xml`), deduplicating input paths automatically. Also handles legacy `iso-8859-1` / `latin1` / `windows-1252` Nmap XML encodings.
+
+**Merge semantics:**
+- **Maximize information**: If one scan only found `445/tcp open` and another scanned `445/tcp` with `-sV -sC`, the merged output always keeps the richer state, service/version/CPE, and the union of deduplicated NSE scripts — regardless of scan order or which scan was newer.
+- **Newer wins on parity**: When two scans have equal richness for a service, state, or script ID, the newer scan wins.
+- **Hostnames & metadata**: Merging a `-n` (no-DNS) scan with a hostname scan annotates the IP with all discovered `user` / `PTR` hostnames.
+- **IPv4 / IPv6 & TCP / UDP / SCTP**: IPv4 and IPv6 hosts are canonicalized and kept as separate `<host>` records so per-family exposure is never conflated; protocols are keyed independently with multiple `<scaninfo>` blocks and recomputed `<runstats>`.
+
+```bash
+# Merge an entire scan directory (recursively finds *.xml)
 nex merge ./scans/ -o merged.xml
 
-# Merge only active hosts with open ports, excluding tcpwrapped noise
+# Merge specific files and globs, printing stats to stderr
+nex merge fast-tcp/*.xml targeted-smb.xml udp-top200.xml -o full.xml
+```
+
+Example stderr stats output (including per-file host counts and duplicate-entry collapsing):
+```text
+Merged 3/3 files -> 177 hosts (177 up | 170 IPv4, 7 IPv6; 67 duplicate entries merged), 861 open ports (839 TCP, 22 UDP), 1772 scripts (1717 port, 55 host)
+  - fast-tcp/all.xml: 243 hosts (176 unique IPs, 243 up)
+  - targeted-smb.xml: 12 hosts (12 up)
+  - udp-top200.xml: 15 hosts (15 up)
+```
+
+**Filtering before loading into NmapView:**
+```bash
+# Only up hosts with open ports, dropping tcpwrapped noise
 nex merge ./scans/ --up --open --no-tcpwrapped -o clean.xml
 
-# Filter by IP family, protocol, or CIDR
-nex merge ./scans/ --ipv6 --udp --include-cidr 2001:db8::/32 -o v6-udp.xml
+# Slice to a specific subnet, IP family, or protocol
+nex merge ./scans/ --ipv4 --tcp --include-cidr 10.10.0.0/16 --exclude-cidr 10.10.0.1 -o corp-tcp.xml
+nex merge ./scans/ --ipv6 --udp -o ipv6-udp.xml
+nex merge ./scans/ --sctp -o sctp.xml
+
+# Slice by service name, NSE script ID, or hostname glob (supports * and ? wildcards)
+nex merge ./scans/ --open --service "http*,https" -o web-only.xml
+nex merge ./scans/ --script "smb-*,ssl-cert" -o smb-tls.xml
+nex merge ./scans/ --include-host "*.corp.local" --exclude-host "*.cloudfront.net" -o internal.xml
+
+# Filter by port numbers, read from stdin (-), or stream merged XML to stdout (-o -)
+nex merge ./scans/ --open --include-ports 22,80,443,445 -o high-value.xml
+nmap -oX - -p 80,443 10.10.0.0/24 | nex merge - existing.xml -o merged.xml
+nex merge ./scans/ --open -q -o - | xsltproc NmapView.xsl - > report.html
 ```
 
-### Diff scans over time (XML output for NmapView)
+---
+
+### `nex diff` — XML Diffing Over Time (for NmapView)
+
+Compares a baseline scan set against a current scan set (each side can be a file, glob, or directory, and is merged first) and emits a valid Nmap XML file annotated with `nex-diff` and `nex-diff-summary` NSE scripts (`[ADDED]`, `[IMPROVED]`, `[CHANGED]`).
+
+| `--mode` | What is emitted | Best used for |
+| :--- | :--- | :--- |
+| `all` *(default)* | Newly open ports (`[ADDED]`), remediated ports (`[IMPROVED]`, marked `closed`), and changed services/scripts (`[CHANGED]`) | Single combined delta view in NmapView |
+| `removed` | Only remediated hosts & previously open ports that are now closed/absent (kept `state="open" reason="remediated"` so NmapView renders them in **Open Services**) | Highlighting improvements/fixes over time |
+| `added` | Only newly discovered hosts and newly opened ports | Triaging regressions / new attack surface |
+| `changed` | Only open ports whose state, service/version/CPE, or NSE scripts changed | Auditing upgrades (e.g., `OpenSSH 8.2p1 -> 9.6p1`) and config drift |
+
 ```bash
-# Full delta XML (newly opened, remediated, and changed services/scripts)
+# Full delta XML between two scan directories
 nex diff ./scans-jan/ ./scans-feb/ -o diff.xml
 
-# Only improvements / remediated ports (renders directly in NmapView Open Services)
+# Improvements only (drop straight into NmapView to show what got closed/fixed)
 nex diff ./scans-jan/ ./scans-feb/ --mode removed -o improvements.xml
 
-# Only newly exposed hosts & ports (regressions)
+# Regressions only (newly exposed hosts & ports)
 nex diff ./scans-jan/ ./scans-feb/ --mode added -o regressions.xml
 
-# Multi-file sides with volatile scripts ignored
-nex diff --from old-tcp.xml,old-udp.xml --to new-tcp.xml,new-udp.xml \
-  --ignore-scripts clock-skew,ssl-date -o diff.xml
+# Emit all.xml, added.xml, removed.xml, and changed.xml in a single pass
+nex diff ./scans-jan/ ./scans-feb/ --out-dir ./deltas/
+
+# Multi-file baseline & current sides, ignoring volatile scripts
+nex diff \
+  --from old-tcp.xml,old-udp.xml \
+  --to new-tcp.xml,new-udp.xml \
+  --ignore-scripts clock-skew,ssl-date \
+  -o diff.xml
+
+# Only diff hosts/ports/services (skip NSE script diffs) and exit 2 on changes (CI-friendly)
+nex diff ./baseline/ ./current/ --no-script-diff --exit-code -o diff.xml
 ```
 
-### Other Commands
+Example stderr diff stats:
+```text
+Diff [all]: hosts (+1 added, -1 improved, ~3 changed) | ports (+4 opened, -6 remediated, ~2 changed)
+```
+
+---
+
+### `nex view` — Quick Terminal Table, Lists & JSON
+
+Inspect one or more XML files/directories directly in your terminal. In table mode, `nex view` also prints a deduplicated, comma-separated summary of all open ports by protocol at the bottom (ready to paste into follow-up `nmap -p ...` commands).
+
 ```bash
-nex view ./scans/ --open
-nex urls ./scans/ -p http
-nex split -p scan-basename
+# View only hosts with open ports, hiding tcpwrapped ports
+nex view ./scans/ --open --no-tcpwrapped
+```
+
+Example output:
+```text
+┌──────────────┬───────────────────┬───────────────┬────────┐
+│ IP           │ HOSTNAMES         │ TCP           │ UDP    │
+├──────────────┼───────────────────┼───────────────┼────────┤
+│ 10.246.50.3  │ dns01.corp.local  │ 53,80         │ 53     │
+│ 10.246.50.4  │ app01.corp.local  │ 22,80,443     │ 161    │
+│ 2001:db8::10 │ web6.corp.local   │ 443,8080      │        │
+└──────────────┴───────────────────┴───────────────┴────────┘
+Open TCP ports: 22,53,80,443,8080
+Open UDP ports: 53,161
+```
+
+More `view` examples:
+```bash
+# Group by open port/service (PORT | PROTO | SERVICE | COUNT | HOSTS)
+nex view ./scans/ --open --by-port
+nex view ./scans/ --open --by-port --sort-by "Port;asc"
+
+# Scriptable comma-separated port list for follow-up nmap scans
+nmap -sV -sC -p "$(nex view fast.xml --ports-only --tcp)" -iL <(nex view fast.xml --open --ips)
+
+# Pipe directly from nmap or nex diff via stdin (-)
+nmap -oX - -F 10.246.50.0/24 | nex view - --open --by-port
+nex diff ./scans-jan/ ./scans-feb/ -q -o - | nex view - --open
+
+# Sort by IP ascending or Hostnames descending
+nex view ./scans/ --open --sort-by "IP;asc"
+nex view ./scans/ --open --sort-by "Hostnames;dsc"
+
+# Filter by protocol, ports, or private/public IPs
+nex view ./scans/ --open --tcp --include-ports 80,443,8080 --private
+nex view ./scans/ --open --exclude-ports 22 --exclude 10.246.50.1
+
+# Extract clean newline-separated target lists or JSON for scripting
+nex view ./scans/ --open --ips > live-ips.txt
+nex view ./scans/ --open --hostnames > live-hostnames.txt
+nex view ./scans/ --open --json | jq '.[].addresses[0].addr'
+```
+
+---
+
+### `nex urls` — Extract Service URLs
+
+Extracts URLs from strictly `open` TCP services (skipping MAC addresses, UDP/filtered noise, and CDN IPs, and properly bracketing IPv6 literals like `https://[2001:db8::10]:8080`).
+
+```bash
+# Extract all open TCP service URLs
+nex urls ./scans/
+
+# Extract only HTTP/HTTPS URLs (ready to pipe into httpx / nuclei / gowitness)
+nex urls ./scans/ -p http | httpx -title -status-code
+
+# Only private HTTP/HTTPS endpoints, excluding port 80
+nex urls ./scans/ -p http --private --exclude-ports 80
+```
+
+Example output:
+```text
+http://10.246.50.100
+https://10.246.50.101
+https://[2001:db8::10]:8080
+https://web6.corp.local:8080
+```
+
+---
+
+### `nex split` — Split Multi-Host Scans Per Host
+
+Splits `.xml`, `.nmap`, and `.gnmap` scan outputs (including IPv6 hosts) into per-host directories:
+
+```bash
+nex split -p ./scans/internal-tcp -n nmap-tcp
+nex split -p ./scans/internal-udp -n nmap-udp --ignore-nmap --ignore-gnmap
 ```
