@@ -20,22 +20,26 @@ func GnmapSplit(path string, name string) error {
 	outputName := fmt.Sprintf("%s.gnmap", name)
 
 	doneRe := regexp.MustCompile(`# Nmap done`)
-	hostRe := regexp.MustCompile(`Host: ([0-9\.]+)`)
+	hostRe := regexp.MustCompile(`Host: ([0-9a-fA-F:\.]+)`)
 
 	var currentHost *host.Host
 	var lines []string
 	var header []string
 	ip := ""
+	flushed := false
 
 	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
 		line := scanner.Text()
 
 		// If we hit this string, there are no more hosts
 		if doneRe.MatchString(line) {
-			err = writeToFile(currentHost, outputName, []byte(strings.Join(lines, "\n")))
-			if err != nil {
-				return err
+			if currentHost != nil {
+				if err := writeToFile(currentHost, outputName, []byte(strings.Join(lines, "\n"))); err != nil {
+					return err
+				}
+				flushed = true
 			}
 			break
 		}
@@ -47,13 +51,13 @@ func GnmapSplit(path string, name string) error {
 		}
 
 		if match[1] != ip {
-			// Write nmap file for current host before starting a new host
+			// Write gnmap file for current host before starting a new host
 			if currentHost != nil {
-				err = writeToFile(currentHost, outputName, []byte(strings.Join(lines, "\n")))
-				if err != nil {
+				if err := writeToFile(currentHost, outputName, []byte(strings.Join(lines, "\n"))); err != nil {
 					return err
 				}
 			}
+			flushed = false
 
 			ip = match[1]
 
@@ -66,6 +70,15 @@ func GnmapSplit(path string, name string) error {
 		}
 
 		lines = append(lines, line)
+	}
+
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	if !flushed && currentHost != nil {
+		if err := writeToFile(currentHost, outputName, []byte(strings.Join(lines, "\n"))); err != nil {
+			return err
+		}
 	}
 
 	return nil

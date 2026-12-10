@@ -1,16 +1,33 @@
 package cmd
 
 import (
-	"fmt"
+	"net/netip"
+	"slices"
+	"strings"
+
 	"github.com/analog-substance/nex/pkg/nmap"
 	"github.com/spf13/cobra"
-	"path/filepath"
-	"slices"
 )
+
+func normalizeTargets(values []string) []string {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		t := strings.TrimSpace(v)
+		if t == "" {
+			continue
+		}
+		if ip, err := netip.ParseAddr(t); err == nil {
+			out = append(out, ip.Unmap().String())
+		} else {
+			out = append(out, t)
+		}
+	}
+	return out
+}
 
 // viewCmd represents the view command
 var viewCmd = &cobra.Command{
-	Use:   "view file/glob [file/glob...]",
+	Use:   "view <file|dir|glob> [file|dir|glob...]",
 	Short: "View Nmap XML scans in various forms",
 	Args:  cobra.MinimumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
@@ -27,20 +44,10 @@ var viewCmd = &cobra.Command{
 		excludePorts, _ := cmd.Flags().GetIntSlice("exclude-ports")
 		includePorts, _ := cmd.Flags().GetIntSlice("include-ports")
 
-		var files []string
-		for _, pattern := range args {
-			matches, err := filepath.Glob(pattern)
-			check(err)
+		files, err := nmap.ResolveInputFiles(args)
+		check(err)
 
-			files = append(files, matches...)
-		}
-
-		if len(files) == 0 {
-			check(fmt.Errorf("no files found"))
-		}
-
-		var opts []nmap.Option
-		run, err := nmap.XMLMerge(files, opts...)
+		run, err := nmap.XMLMerge(files)
 		check(err)
 
 		nmapView := nmap.NewNmapView(run)
@@ -49,24 +56,18 @@ var viewCmd = &cobra.Command{
 		nmapView.SetIncludePorts(includePorts)
 
 		if len(excludeThings) > 0 || len(includeThings) > 0 {
+			normExclude := normalizeTargets(excludeThings)
+			normInclude := normalizeTargets(includeThings)
 			nmapView.SetFilter(func(hostnames []string, ips []string) bool {
-				for _, exclude := range excludeThings {
-					if slices.Contains(hostnames, exclude) {
-						return false
-					}
-
-					if slices.Contains(ips, exclude) {
+				for _, exclude := range normExclude {
+					if slices.Contains(hostnames, exclude) || slices.Contains(ips, exclude) {
 						return false
 					}
 				}
 
-				if len(includeThings) > 0 {
-					for _, include := range includeThings {
-						if slices.Contains(hostnames, include) {
-							return true
-						}
-
-						if slices.Contains(ips, include) {
+				if len(normInclude) > 0 {
+					for _, include := range normInclude {
+						if slices.Contains(hostnames, include) || slices.Contains(ips, include) {
 							return true
 						}
 					}

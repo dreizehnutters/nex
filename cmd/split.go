@@ -17,28 +17,47 @@ var splitCmd = &cobra.Command{
 		path, _ := cmd.Flags().GetString("path")
 		name, _ := cmd.Flags().GetString("name")
 
+		foundAny := false
+		hadErr := false
+
 		ignoreXML, _ := cmd.Flags().GetBool("ignore-xml")
 		if !ignoreXML {
 			err := nmap.XMLSplit(ensureExt(path, ".xml"), name)
-			if err != nil && !os.IsNotExist(err) {
-				fmt.Println(err)
+			if err == nil {
+				foundAny = true
+			} else if !os.IsNotExist(err) {
+				fmt.Fprintf(os.Stderr, "[!] %v\n", err)
+				hadErr = true
 			}
 		}
 
 		ignoreNmap, _ := cmd.Flags().GetBool("ignore-nmap")
 		if !ignoreNmap {
 			err := nmap.NmapSplit(ensureExt(path, ".nmap"), name)
-			if err != nil && !os.IsNotExist(err) {
-				fmt.Println(err)
+			if err == nil {
+				foundAny = true
+			} else if !os.IsNotExist(err) {
+				fmt.Fprintf(os.Stderr, "[!] %v\n", err)
+				hadErr = true
 			}
 		}
 
 		ignoreGnmap, _ := cmd.Flags().GetBool("ignore-gnmap")
 		if !ignoreGnmap {
 			err := nmap.GnmapSplit(ensureExt(path, ".gnmap"), name)
-			if err != nil && !os.IsNotExist(err) {
-				fmt.Println(err)
+			if err == nil {
+				foundAny = true
+			} else if !os.IsNotExist(err) {
+				fmt.Fprintf(os.Stderr, "[!] %v\n", err)
+				hadErr = true
 			}
+		}
+
+		if hadErr {
+			os.Exit(1)
+		}
+		if !foundAny {
+			check(fmt.Errorf("no matching nmap files found for path %q", path))
 		}
 	},
 }

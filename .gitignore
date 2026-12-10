@@ -3,3 +3,6 @@
 dist/
 testing/
 .idea
+/nex
+nmap-merge.xml
+nmap-diff.xml

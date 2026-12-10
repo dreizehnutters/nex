@@ -1,10 +1,10 @@
 package nmap
 
 import (
-	"github.com/Ullaakut/nmap/v2"
-	"github.com/analog-substance/arsenic/pkg/host"
 	"os"
 	"path/filepath"
+
+	"github.com/analog-substance/arsenic/pkg/host"
 )
 
 func getHost(hostnames []string, ips []string) (*host.Host, error) {
@@ -29,8 +29,11 @@ func writeToFile(h *host.Host, name string, data []byte) error {
 	return nil
 }
 
-func hasOpenPorts(h *nmap.Host) bool {
-	for _, p := range h.Ports {
+func hasOpenPorts(h *Host) bool {
+	if h == nil {
+		return false
+	}
+	for _, p := range h.PortList() {
 		if portIsOpen(&p) {
 			return true
 		}
@@ -38,13 +41,6 @@ func hasOpenPorts(h *nmap.Host) bool {
 	return false
 }
 
-func portIsOpen(port *nmap.Port) bool {
-	return port.Status() == nmap.Open
+func portIsOpen(port *Port) bool {
+	return port.IsOpen()
 }
-
-//func timer(name string) func() {
-//	start := time.Now()
-//	return func() {
-//		log.Printf("%s took %v\n", name, time.Since(start))
-//	}
-//}

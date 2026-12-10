@@ -2,16 +2,16 @@ package cmd
 
 import (
 	"fmt"
-	"github.com/analog-substance/nex/pkg/nmap"
-	"github.com/spf13/cobra"
-	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/analog-substance/nex/pkg/nmap"
+	"github.com/spf13/cobra"
 )
 
-// urlsCmd represents the view command
+// urlsCmd represents the urls command
 var urlsCmd = &cobra.Command{
-	Use:   "urls file/glob [file/glob...]",
+	Use:   "urls <file|dir|glob> [file|dir|glob...]",
 	Short: "Get URLs from nmap scan data",
 	Args:  cobra.MinimumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
@@ -21,35 +21,20 @@ var urlsCmd = &cobra.Command{
 		includePrivate, _ := cmd.Flags().GetBool("private")
 		excludePorts, _ := cmd.Flags().GetIntSlice("exclude-ports")
 		includePorts, _ := cmd.Flags().GetIntSlice("include-ports")
-		//useHostnames, _ := cmd.Flags().GetBool("hostnames")
-		//useIPs, _ := cmd.Flags().GetBool("ips")
 
-		var files []string
-		for _, pattern := range args {
-			matches, err := filepath.Glob(pattern)
-			check(err)
+		files, err := nmap.ResolveInputFiles(args)
+		check(err)
 
-			files = append(files, matches...)
-		}
-
-		if len(files) == 0 {
-			check(fmt.Errorf("no files found"))
-		}
-
-		var opts []nmap.Option
-		run, err := nmap.XMLMerge(files, opts...)
+		run, err := nmap.XMLMerge(files)
 		check(err)
 
 		nmapView := nmap.NewNmapView(run)
 
 		if len(excludeThings) > 0 {
+			normExclude := normalizeTargets(excludeThings)
 			nmapView.SetFilter(func(hostnames []string, ips []string) bool {
-				for _, exclude := range excludeThings {
-					if slices.Contains(hostnames, exclude) {
-						return false
-					}
-
-					if slices.Contains(ips, exclude) {
+				for _, exclude := range normExclude {
+					if slices.Contains(hostnames, exclude) || slices.Contains(ips, exclude) {
 						return false
 					}
 				}
@@ -70,8 +55,9 @@ var urlsCmd = &cobra.Command{
 		}
 
 		urls := nmapView.GetURLs(protocolPrefix, viewOptions)
-
-		fmt.Println(strings.Join(urls, "\n"))
+		if len(urls) > 0 {
+			fmt.Println(strings.Join(urls, "\n"))
+		}
 
 	},
 }
@@ -83,8 +69,8 @@ func init() {
 	urlsCmd.Flags().Bool("public", false, "Only show hosts with public IPs")
 	//urlsCmd.Flags().Bool("ips", false, "Just list IP addresses")
 	urlsCmd.Flags().StringP("protocol", "p", "", "protocol prefix")
-	urlsCmd.Flags().StringSlice("exclude", []string{}, "exclude")
-	urlsCmd.Flags().IntSlice("exclude-ports", []int{}, "Exclude hosts that have these ports open")
+	urlsCmd.Flags().StringSlice("exclude", []string{}, "Exclude matching hostnames or IP addresses")
+	urlsCmd.Flags().IntSlice("exclude-ports", []int{}, "Exclude these ports from the output")
 	urlsCmd.Flags().IntSlice("include-ports", []int{}, "Include these ports from the output")
 
 }

@@ -1,0 +1,214 @@
+package nmap
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestDiffRuns_AllModesAndXMLValidity(t *testing.T) {
+	baselineXML := `<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap" start="1700001000" xmloutputversion="1.05">
+  <scaninfo type="syn" protocol="tcp" numservices="3" services="22,80,445"/>
+  <host starttime="1700001000">
+    <status state="up" reason="syn-ack"/>
+    <address addr="10.0.0.10" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="22">
+        <state state="open" reason="syn-ack"/>
+        <service name="ssh" product="OpenSSH" version="8.2p1" method="probed" conf="10"/>
+        <script id="clock-skew" output="1s"/>
+      </port>
+      <port protocol="tcp" portid="445">
+        <state state="open" reason="syn-ack"/>
+        <service name="microsoft-ds" product="Samba" version="4.13" method="probed" conf="10"/>
+      </port>
+    </ports>
+  </host>
+  <host starttime="1700001000">
+    <status state="up" reason="syn-ack"/>
+    <address addr="10.0.0.99" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="23">
+        <state state="open" reason="syn-ack"/>
+        <service name="telnet"/>
+      </port>
+    </ports>
+  </host>
+</nmaprun>`
+
+	currentXML := `<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap" start="1700009000" xmloutputversion="1.05">
+  <scaninfo type="syn" protocol="tcp" numservices="3" services="22,80,445"/>
+  <host starttime="1700009000">
+    <status state="up" reason="syn-ack"/>
+    <address addr="10.0.0.10" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="22">
+        <state state="open" reason="syn-ack"/>
+        <service name="ssh" product="OpenSSH" version="9.6p1" method="probed" conf="10"/>
+        <script id="clock-skew" output="5s"/>
+      </port>
+      <port protocol="tcp" portid="80">
+        <state state="open" reason="syn-ack"/>
+        <service name="http" product="nginx" version="1.24" method="probed" conf="10"/>
+      </port>
+      <port protocol="tcp" portid="445">
+        <state state="closed" reason="reset"/>
+        <service name="microsoft-ds"/>
+      </port>
+    </ports>
+  </host>
+  <host starttime="1700009000">
+    <status state="up" reason="nd-response"/>
+    <address addr="2001:db8::50" addrtype="ipv6"/>
+    <ports>
+      <port protocol="tcp" portid="443">
+        <state state="open" reason="syn-ack"/>
+        <service name="https"/>
+      </port>
+    </ports>
+  </host>
+</nmaprun>`
+
+	baseRun, err := ParseRun([]byte(baselineXML))
+	if err != nil {
+		t.Fatalf("parse baseline: %v", err)
+	}
+	currRun, err := ParseRun([]byte(currentXML))
+	if err != nil {
+		t.Fatalf("parse current: %v", err)
+	}
+
+	ignore := map[string]struct{}{"clock-skew": {}}
+
+	// 1. Mode: all
+	allDiff, allStats := DiffRuns(baseRun, currRun, DiffOptions{Mode: DiffModeAll, IgnoreScripts: ignore})
+	if allStats.HostsAdded != 1 || allStats.HostsRemoved != 1 || allStats.HostsChanged != 1 {
+		t.Fatalf("unexpected host diff stats: %+v", allStats)
+	}
+	if allStats.PortsAdded != 2 || allStats.PortsRemoved != 2 || allStats.PortsChanged != 1 {
+		t.Fatalf("unexpected port diff stats: %+v", allStats)
+	}
+	if len(allDiff.Hosts) != 3 {
+		t.Fatalf("expected 3 hosts in all diff, got %d", len(allDiff.Hosts))
+	}
+
+	// Ensure clock-skew was ignored on 10.0.0.10 port 22, while version upgrade was captured.
+	h10 := allDiff.Hosts[0]
+	var p22 *Port
+	for i := range h10.PortList() {
+		if h10.PortList()[i].ID == 22 {
+			p := h10.PortList()[i]
+			p22 = &p
+		}
+	}
+	if p22 == nil {
+		t.Fatalf("expected port 22 in changed host")
+	}
+	var diffOut string
+	for _, s := range p22.Scripts {
+		if s.ID == "nex-diff" {
+			diffOut = s.Output
+		}
+	}
+	if !strings.Contains(diffOut, "8.2p1") || !strings.Contains(diffOut, "9.6p1") {
+		t.Fatalf("expected OpenSSH version diff in nex-diff script, got %q", diffOut)
+	}
+	if strings.Contains(diffOut, "clock-skew") {
+		t.Fatalf("expected clock-skew to be ignored, got %q", diffOut)
+	}
+
+	// Verify XML round-trip validity.
+	xmlBytes, err := allDiff.MarshalXMLBytes()
+	if err != nil {
+		t.Fatalf("marshal diff xml: %v", err)
+	}
+	if _, err := ParseRun(xmlBytes); err != nil {
+		t.Fatalf("diff xml failed re-parse: %v", err)
+	}
+
+	// 2. Mode: removed (improvements only)
+	remDiff, remStats := DiffRuns(baseRun, currRun, DiffOptions{Mode: DiffModeRemoved})
+	if remStats.HostsRemoved != 1 || remStats.PortsRemoved != 2 || remStats.PortsAdded != 0 {
+		t.Fatalf("unexpected removed stats: %+v", remStats)
+	}
+	if len(remDiff.Hosts) != 2 {
+		t.Fatalf("expected 2 hosts with remediated ports (10.0.0.10 and 10.0.0.99), got %d", len(remDiff.Hosts))
+	}
+	for _, h := range remDiff.Hosts {
+		for _, p := range h.PortList() {
+			if p.State.State != "open" || p.State.Reason != "remediated" {
+				t.Fatalf("expected removed mode ports to have state=open reason=remediated for NmapView, got %+v", p.State)
+			}
+		}
+	}
+
+	// 3. Mode: added (regressions only)
+	addDiff, addStats := DiffRuns(baseRun, currRun, DiffOptions{Mode: DiffModeAdded})
+	if addStats.HostsAdded != 1 || addStats.PortsAdded != 2 || addStats.PortsRemoved != 0 {
+		t.Fatalf("unexpected added stats: %+v", addStats)
+	}
+	if len(addDiff.Hosts) != 2 {
+		t.Fatalf("expected 2 hosts with newly opened ports (10.0.0.10 and 2001:db8::50), got %d", len(addDiff.Hosts))
+	}
+
+	// 4. Mode: changed (only modified open ports)
+	chgDiff, chgStats := DiffRuns(baseRun, currRun, DiffOptions{Mode: DiffModeChanged, IgnoreScripts: ignore})
+	if chgStats.PortsChanged != 1 || len(chgDiff.Hosts) != 1 {
+		t.Fatalf("unexpected changed stats: %+v, hosts=%d", chgStats, len(chgDiff.Hosts))
+	}
+
+	// 5. Identical runs produce zero changes.
+	noopDiff, noopStats := DiffRuns(baseRun, baseRun, DiffOptions{Mode: DiffModeAll})
+	if noopStats.HasChanges() || len(noopDiff.Hosts) != 0 {
+		t.Fatalf("expected no changes for identical runs, got stats=%+v hosts=%d", noopStats, len(noopDiff.Hosts))
+	}
+}
+
+func TestDiffRuns_IncludeClosedValidStateAndStructuredScriptDiff(t *testing.T) {
+	baseXML := `<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap" start="1700001000" xmloutputversion="1.05">
+  <host>
+    <status state="up" reason="syn-ack"/>
+    <address addr="10.0.0.7" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="443">
+        <state state="open" reason="syn-ack"/>
+        <service name="https"/>
+        <script id="ssl-cert" output="same summary"><elem key="cn">old.example</elem></script>
+      </port>
+      <port protocol="tcp" portid="8080">
+        <state state="filtered" reason="no-response"/>
+      </port>
+    </ports>
+  </host>
+</nmaprun>`
+
+	currXML := `<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap" start="1700002000" xmloutputversion="1.05">
+  <host>
+    <status state="up" reason="syn-ack"/>
+    <address addr="10.0.0.7" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="443">
+        <state state="open" reason="syn-ack"/>
+        <service name="https"/>
+        <script id="ssl-cert" output="same summary"><elem key="cn">new.example</elem></script>
+      </port>
+    </ports>
+  </host>
+</nmaprun>`
+
+	baseRun, _ := ParseRun([]byte(baseXML))
+	currRun, _ := ParseRun([]byte(currXML))
+
+	diffRun, stats := DiffRuns(baseRun, currRun, DiffOptions{Mode: DiffModeAll, IncludeClosed: true})
+	if stats.PortsChanged != 2 {
+		t.Fatalf("expected 2 changed ports (443 structured script + 8080 filtered->absent), got %+v", stats)
+	}
+	for _, p := range diffRun.Hosts[0].PortList() {
+		if p.State.State == "absent" {
+			t.Fatalf("emitted invalid Nmap port state 'absent' for port %d", p.ID)
+		}
+	}
+}

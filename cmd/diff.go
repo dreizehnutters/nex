@@ -1,0 +1,120 @@
+package cmd
+
+import (
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/analog-substance/nex/pkg/nmap"
+	"github.com/spf13/cobra"
+)
+
+var diffCmd = &cobra.Command{
+	Use:   "diff [baseline] [current]",
+	Short: "Diff two Nmap scan sets and emit a NmapView-compatible XML",
+	Long: `Compare a baseline scan set against a current scan set and output a valid Nmap XML
+file representing the differences (ready to load into NmapView).
+
+Each side may be a single XML file, a glob pattern, or a directory (searched recursively
+for *.xml). Multiple inputs per side can be passed via --from and --to. Each side is merged
+with maximum-information semantics before diffing.
+
+Modes (--mode):
+  all      All deltas in one XML: newly open ports ([ADDED]), remediated ports ([IMPROVED],
+           marked closed), and service/script changes ([CHANGED]).
+  added    Only newly discovered hosts and newly opened ports (regressions).
+  removed  Only remediated hosts and previously open ports that are now closed/absent
+           (kept open with reason="remediated" so NmapView renders them in Open Services).
+  changed  Only open ports with changed state, service/version/CPE, or NSE scripts.
+
+Examples:
+  nex diff baseline.xml current.xml -o diff.xml
+  nex diff ./scans-jan/ ./scans-feb/ --mode removed -o improvements.xml
+  nex diff --from old-tcp.xml,old-udp.xml --to new-tcp.xml,new-udp.xml -o diff.xml`,
+	Args: func(cmd *cobra.Command, args []string) error {
+		fromInputs, _ := cmd.Flags().GetStringSlice("from")
+		toInputs, _ := cmd.Flags().GetStringSlice("to")
+
+		if len(fromInputs) == 0 && len(toInputs) == 0 {
+			if len(args) != 2 {
+				return fmt.Errorf("requires either <baseline> <current> positional arguments or --from and --to flags")
+			}
+			return nil
+		}
+		if len(fromInputs) == 0 || len(toInputs) == 0 {
+			return fmt.Errorf("both --from and --to must be provided when using flag inputs")
+		}
+		if len(args) > 0 {
+			return fmt.Errorf("cannot combine positional arguments with --from/--to flags")
+		}
+		return nil
+	},
+	Run: func(cmd *cobra.Command, args []string) {
+		fromInputs, _ := cmd.Flags().GetStringSlice("from")
+		toInputs, _ := cmd.Flags().GetStringSlice("to")
+		modeRaw, _ := cmd.Flags().GetString("mode")
+		output, _ := cmd.Flags().GetString("output")
+		ignoreScriptsRaw, _ := cmd.Flags().GetStringSlice("ignore-scripts")
+		noScriptDiff, _ := cmd.Flags().GetBool("no-script-diff")
+		includeClosed, _ := cmd.Flags().GetBool("include-closed")
+		exitCode, _ := cmd.Flags().GetBool("exit-code")
+		quiet, _ := cmd.Flags().GetBool("quiet")
+
+		if len(fromInputs) == 0 && len(toInputs) == 0 {
+			fromInputs = []string{args[0]}
+			toInputs = []string{args[1]}
+		}
+
+		mode, err := nmap.ParseDiffMode(modeRaw)
+		check(err)
+
+		baseFiles, err := nmap.ResolveInputFiles(fromInputs)
+		check(err)
+		currFiles, err := nmap.ResolveInputFiles(toInputs)
+		check(err)
+
+		baseRun, _, err := nmap.MergeFiles(baseFiles)
+		check(err)
+		currRun, _, err := nmap.MergeFiles(currFiles)
+		check(err)
+
+		ignoreMap := make(map[string]struct{}, len(ignoreScriptsRaw))
+		for _, id := range ignoreScriptsRaw {
+			if t := strings.TrimSpace(id); t != "" {
+				ignoreMap[t] = struct{}{}
+			}
+		}
+
+		diffRun, stats := nmap.DiffRuns(baseRun, currRun, nmap.DiffOptions{
+			Mode:          mode,
+			IgnoreScripts: ignoreMap,
+			NoScriptDiff:  noScriptDiff,
+			IncludeClosed: includeClosed,
+		})
+
+		err = diffRun.ToFile(output)
+		check(err)
+
+		if !quiet {
+			fmt.Fprintln(os.Stderr, stats.String())
+		}
+
+		if exitCode && stats.HasChanges() {
+			os.Exit(2)
+		}
+	},
+}
+
+func init() {
+	RootCmd.AddCommand(diffCmd)
+
+	diffCmd.Flags().StringSlice("from", []string{}, "Baseline XML file(s), glob(s), or directory(ies)")
+	diffCmd.Flags().StringSlice("to", []string{}, "Current XML file(s), glob(s), or directory(ies)")
+	diffCmd.Flags().StringP("mode", "m", "all", "Diff mode: all, added, removed, changed")
+	diffCmd.Flags().StringP("output", "o", "nmap-diff.xml", "Output path for diff XML (use '-' for stdout)")
+	diffCmd.Flags().StringSlice("ignore-scripts", []string{}, "NSE script IDs to ignore when diffing (e.g. clock-skew,ssl-date)")
+	diffCmd.Flags().Bool("no-script-diff", false, "Do not diff NSE script outputs (only hosts, ports, and services)")
+	diffCmd.Flags().Bool("include-closed", false, "Also include transitions between non-open port states")
+	diffCmd.Flags().Bool("exit-code", false, "Exit with code 2 when differences are detected")
+	diffCmd.Flags().BoolP("quiet", "q", false, "Suppress diff stats summary on stderr")
+}

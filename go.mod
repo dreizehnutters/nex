@@ -5,7 +5,6 @@ go 1.23.0
 toolchain go1.23.1
 
 require (
-	github.com/Ullaakut/nmap/v2 v2.2.2
 	github.com/analog-substance/arsenic v0.4.9
 	github.com/analog-substance/util v1.1.6
 	github.com/charmbracelet/lipgloss v1.1.1-0.20250404203927-76690c660834
@@ -30,7 +29,6 @@ require (
 	github.com/muesli/termenv v0.16.0 // indirect
 	github.com/otiai10/copy v1.14.1 // indirect
 	github.com/otiai10/mint v1.6.3 // indirect
-	github.com/pkg/errors v0.9.1 // indirect
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/spf13/pflag v1.0.6 // indirect

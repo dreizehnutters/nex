@@ -20,15 +20,15 @@ func NmapSplit(path string, name string) error {
 	outputName := fmt.Sprintf("%s.nmap", name)
 
 	doneRe := regexp.MustCompile(`# Nmap done`)
-	hostRe := regexp.MustCompile(`Nmap scan report for ([^ ]+)(?: \(([0-9\.]+)\))?$`)
+	hostRe := regexp.MustCompile(`Nmap scan report for ([^ ]+)(?: \(([0-9a-fA-F:\.]+)\))?$`)
 
 	var currentHost *host.Host
 	var lines []string
 	commandLine := ""
-	hostname := ""
-	ip := ""
+	flushed := false
 
 	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
 		line := scanner.Text()
 
@@ -39,9 +39,11 @@ func NmapSplit(path string, name string) error {
 
 		// If we hit this string, there are no more hosts
 		if doneRe.MatchString(line) {
-			err = writeToFile(currentHost, outputName, []byte(strings.Join(lines, "\n")))
-			if err != nil {
-				return err
+			if currentHost != nil {
+				if err := writeToFile(currentHost, outputName, []byte(strings.Join(lines, "\n"))); err != nil {
+					return err
+				}
+				flushed = true
 			}
 			break
 		}
@@ -49,24 +51,23 @@ func NmapSplit(path string, name string) error {
 		if hostRe.MatchString(line) {
 			// Write nmap file for current host before starting a new host
 			if currentHost != nil {
-				err = writeToFile(currentHost, outputName, []byte(strings.Join(lines, "\n")))
-				if err != nil {
+				if err := writeToFile(currentHost, outputName, []byte(strings.Join(lines, "\n"))); err != nil {
 					return err
 				}
 			}
-
-			ip = ""
-			hostname = ""
+			flushed = false
 
 			match := hostRe.FindStringSubmatch(line)
-			if len(match) == 2 {
+			var hostnames []string
+			var ip string
+			if match[2] == "" {
 				ip = match[1]
-			} else if len(match) == 3 {
-				hostname = match[1]
+			} else {
+				hostnames = []string{match[1]}
 				ip = match[2]
 			}
 
-			currentHost, err = getHost([]string{hostname}, []string{ip})
+			currentHost, err = getHost(hostnames, []string{ip})
 			if err != nil {
 				return err
 			}
@@ -76,6 +77,15 @@ func NmapSplit(path string, name string) error {
 		}
 
 		lines = append(lines, line)
+	}
+
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	if !flushed && currentHost != nil {
+		if err := writeToFile(currentHost, outputName, []byte(strings.Join(lines, "\n"))); err != nil {
+			return err
+		}
 	}
 
 	return nil
