@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -882,6 +883,184 @@ func wrapStrings(items []string, maxWidth int) string {
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// GetSockets returns deduplicated, deterministically sorted host:port sockets for strictly
+// open ports matching any of the provided service/script patterns (or "*" / "all" for all).
+// IPv6 addresses are bracketed as [addr]:port. When includeHostnames is true, hostname:port
+// entries are also emitted (useful for SNI-sensitive TLS scanners).
+func (v *View) GetSockets(patterns []string, includeHostnames bool, options ViewOptions) []string {
+	ignoreTCPWrapped := options&IgnoreTCPWrapped != 0
+	normPatterns := make([]string, 0, len(patterns))
+	for _, p := range patterns {
+		if t := strings.ToLower(strings.TrimSpace(p)); t != "" {
+			normPatterns = append(normPatterns, t)
+		}
+	}
+	if len(normPatterns) == 0 {
+		normPatterns = []string{"*"}
+	}
+
+	type ipSocket struct {
+		ip   netip.Addr
+		port uint16
+	}
+	type hostSocket struct {
+		host string
+		port uint16
+	}
+
+	ipSet := make(map[ipSocket]struct{})
+	hostSet := make(map[hostSocket]struct{})
+
+	for _, h := range v.GetHostsWithOptions(options) {
+		ips := h.IPAddresses()
+		hns := h.HostnameList()
+		for _, p := range h.PortList() {
+			if !p.IsStrictlyOpen() || !v.allowsProtocol(p.Protocol) {
+				continue
+			}
+			port := int(p.ID)
+			if slices.Contains(v.excludePorts, port) {
+				continue
+			}
+			if len(v.includePorts) > 0 && !slices.Contains(v.includePorts, port) {
+				continue
+			}
+			if ignoreTCPWrapped && strings.EqualFold(p.ServiceName(), "tcpwrapped") {
+				continue
+			}
+			if !portMatchesSocketPatterns(p, normPatterns) {
+				continue
+			}
+
+			for _, ip := range ips {
+				ipSet[ipSocket{ip: ip, port: p.ID}] = struct{}{}
+			}
+			if includeHostnames {
+				for _, hn := range hns {
+					if name := strings.TrimSpace(hn.Name); name != "" {
+						hostSet[hostSocket{host: name, port: p.ID}] = struct{}{}
+					}
+				}
+			}
+		}
+	}
+
+	ipList := make([]ipSocket, 0, len(ipSet))
+	for s := range ipSet {
+		ipList = append(ipList, s)
+	}
+	sort.Slice(ipList, func(i, j int) bool {
+		if cmp := CompareAddr(ipList[i].ip, ipList[j].ip); cmp != 0 {
+			return cmp < 0
+		}
+		return ipList[i].port < ipList[j].port
+	})
+
+	hostList := make([]hostSocket, 0, len(hostSet))
+	for s := range hostSet {
+		hostList = append(hostList, s)
+	}
+	sort.Slice(hostList, func(i, j int) bool {
+		if hostList[i].host != hostList[j].host {
+			return hostList[i].host < hostList[j].host
+		}
+		return hostList[i].port < hostList[j].port
+	})
+
+	out := make([]string, 0, len(ipList)+len(hostList))
+	for _, s := range ipList {
+		out = append(out, fmt.Sprintf("%s:%d", formatHostForURL(s.ip), s.port))
+	}
+	for _, s := range hostList {
+		out = append(out, fmt.Sprintf("%s:%d", s.host, s.port))
+	}
+	return out
+}
+
+func portMatchesSocketPatterns(p Port, patterns []string) bool {
+	for _, pat := range patterns {
+		if pat == "*" || pat == "all" {
+			return true
+		}
+		if portMatchesOneSocketPattern(p, pat) {
+			return true
+		}
+	}
+	return false
+}
+
+func portMatchesOneSocketPattern(p Port, pat string) bool {
+	var values []string
+	var svcName string
+	var tunnel string
+	if p.Service != nil {
+		svcName = strings.ToLower(strings.TrimSpace(p.Service.Name))
+		tunnel = strings.ToLower(strings.TrimSpace(p.Service.Tunnel))
+		values = append(values,
+			svcName,
+			tunnel,
+			strings.ToLower(strings.TrimSpace(p.Service.Product)),
+			strings.ToLower(strings.TrimSpace(p.Service.ExtraInfo)),
+		)
+		for _, cpe := range p.Service.CPEs {
+			values = append(values, strings.ToLower(strings.TrimSpace(cpe)))
+		}
+	}
+	scriptIDs := make([]string, 0, len(p.Scripts))
+	for _, sc := range p.Scripts {
+		id := strings.ToLower(strings.TrimSpace(sc.ID))
+		if id != "" {
+			scriptIDs = append(scriptIDs, id)
+			values = append(values, id)
+		}
+	}
+
+	// Smart pentest aliases for common service families.
+	switch pat {
+	case "ssl", "tls":
+		if tunnel == "ssl" {
+			return true
+		}
+		switch svcName {
+		case "https", "https-alt", "imaps", "pop3s", "smtps", "ldaps", "ftps", "ircs", "ssl":
+			return true
+		}
+		for _, id := range scriptIDs {
+			if strings.HasPrefix(id, "ssl-") || strings.HasPrefix(id, "tls-") {
+				return true
+			}
+		}
+	case "smb":
+		if svcName == "microsoft-ds" || svcName == "netbios-ssn" {
+			return true
+		}
+		for _, id := range scriptIDs {
+			if strings.HasPrefix(id, "smb") {
+				return true
+			}
+		}
+	case "rdp":
+		if svcName == "ms-wbt-server" {
+			return true
+		}
+	}
+
+	isGlob := strings.ContainsAny(pat, "*?[")
+	for _, val := range values {
+		if val == "" {
+			continue
+		}
+		if isGlob {
+			if ok, err := filepath.Match(pat, val); err == nil && ok {
+				return true
+			}
+		} else if strings.Contains(val, pat) {
+			return true
+		}
+	}
+	return false
 }
 
 func wrapPorts(ports []int, portColumnWidth int) string {

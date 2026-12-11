@@ -180,3 +180,67 @@ func TestView_GetOpenPortsStringAndPortSummaries(t *testing.T) {
 		t.Fatalf("443/tcp missing from port summaries: %+v", summaries)
 	}
 }
+
+func TestView_GetSockets_SSLSMBIpv6AndClosedExclusion(t *testing.T) {
+	xmlData := `<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap" start="1700001000" xmloutputversion="1.05">
+  <host>
+    <status state="up"/>
+    <address addr="10.0.0.10" addrtype="ipv4"/>
+    <hostnames><hostname name="app.corp.local" type="PTR"/></hostnames>
+    <ports>
+      <port protocol="tcp" portid="22"><state state="closed"/><service name="ssh"/></port>
+      <port protocol="tcp" portid="445"><state state="open"/><service name="microsoft-ds"/></port>
+      <port protocol="tcp" portid="8443"><state state="open"/><service name="http" tunnel="ssl"/></port>
+      <port protocol="tcp" portid="9443"><state state="open"/><service name="unknown"/><script id="ssl-cert" output="CN=test"/></port>
+    </ports>
+  </host>
+  <host>
+    <status state="up"/>
+    <address addr="2001:db8::5" addrtype="ipv6"/>
+    <ports>
+      <port protocol="tcp" portid="443"><state state="open"/><service name="https"/></port>
+      <port protocol="tcp" portid="22"><state state="open"/><service name="ssh" product="OpenSSH"/></port>
+    </ports>
+  </host>
+</nmaprun>`
+
+	run, err := ParseRun([]byte(xmlData))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	v := NewNmapView(run)
+
+	// SSL matches tunnel="ssl", ssl-cert script, and service name "https" across IPv4 & bracketed IPv6.
+	sslSockets := v.GetSockets([]string{"ssl"}, false, ViewOptions(0))
+	wantSSL := []string{"10.0.0.10:8443", "10.0.0.10:9443", "[2001:db8::5]:443"}
+	if !slices.Equal(sslSockets, wantSSL) {
+		t.Fatalf("ssl sockets mismatch:\ngot:  %v\nwant: %v", sslSockets, wantSSL)
+	}
+
+	// With hostnames enabled (SNI), hostname:port entries are also emitted.
+	sslWithHosts := v.GetSockets([]string{"ssl"}, true, ViewOptions(0))
+	if !slices.Contains(sslWithHosts, "app.corp.local:8443") || !slices.Contains(sslWithHosts, "app.corp.local:9443") {
+		t.Fatalf("expected SNI hostname:port entries in %v", sslWithHosts)
+	}
+
+	// SSH must NOT include the closed port 22 on 10.0.0.10.
+	sshSockets := v.GetSockets([]string{"ssh"}, false, ViewOptions(0))
+	wantSSH := []string{"[2001:db8::5]:22"}
+	if !slices.Equal(sshSockets, wantSSH) {
+		t.Fatalf("ssh sockets mismatch:\ngot:  %v\nwant: %v", sshSockets, wantSSH)
+	}
+
+	// SMB alias matches microsoft-ds.
+	smbSockets := v.GetSockets([]string{"smb"}, false, ViewOptions(0))
+	wantSMB := []string{"10.0.0.10:445"}
+	if !slices.Equal(smbSockets, wantSMB) {
+		t.Fatalf("smb sockets mismatch:\ngot:  %v\nwant: %v", smbSockets, wantSMB)
+	}
+
+	// Wildcard "*" returns all strictly open sockets sorted numerically.
+	allSockets := v.GetSockets([]string{"*"}, false, ViewOptions(0))
+	if len(allSockets) != 5 {
+		t.Fatalf("expected 5 open sockets for '*', got %d: %v", len(allSockets), allSockets)
+	}
+}

@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"fmt"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 
@@ -37,6 +39,8 @@ var viewCmd = &cobra.Command{
 		includePrivate, _ := cmd.Flags().GetBool("private")
 		listIPs, _ := cmd.Flags().GetBool("ips")
 		listHostnames, _ := cmd.Flags().GetBool("hostnames")
+		socketsPatterns, _ := cmd.Flags().GetStringSlice("sockets")
+		outputPath, _ := cmd.Flags().GetString("output")
 		portsOnly, _ := cmd.Flags().GetBool("ports-only")
 		byPort, _ := cmd.Flags().GetBool("by-port")
 		jsonOutput, _ := cmd.Flags().GetBool("json")
@@ -123,8 +127,32 @@ var viewCmd = &cobra.Command{
 			return
 		}
 
+		if len(socketsPatterns) > 0 {
+			sockets := nmapView.GetSockets(socketsPatterns, listHostnames, viewOptions)
+			var out string
+			if len(sockets) > 0 {
+				out = strings.Join(sockets, "\n") + "\n"
+			}
+			if outputPath != "" && outputPath != "-" {
+				err = os.WriteFile(outputPath, []byte(out), 0644)
+				check(err)
+			} else if out != "" {
+				fmt.Print(out)
+			}
+			return
+		}
+
 		if portsOnly {
-			nmapView.PrintPortsOnly(viewOptions)
+			out := nmapView.GetOpenPortsString(viewOptions)
+			if outputPath != "" && outputPath != "-" {
+				if out != "" {
+					out += "\n"
+				}
+				err = os.WriteFile(outputPath, []byte(out), 0644)
+				check(err)
+			} else if out != "" {
+				fmt.Println(out)
+			}
 			return
 		}
 
@@ -164,7 +192,9 @@ func init() {
 	viewCmd.Flags().Bool("sctp", false, "Show only SCTP ports")
 	viewCmd.Flags().Bool("by-port", false, "Group output by open port/service (PORT | PROTO | SERVICE | COUNT | HOSTS)")
 	viewCmd.Flags().Bool("ports-only", false, "Just print comma-separated open ports (for nmap -p)")
-	viewCmd.Flags().Bool("hostnames", false, "Just list hostnames")
+	viewCmd.Flags().StringSlice("sockets", []string{}, "Print matching open host:port sockets by service/script pattern (e.g. 'ssl', 'ssh,ftp', or '*')")
+	viewCmd.Flags().StringP("output", "o", "", "Write --sockets or --ports-only output to a file instead of stdout")
+	viewCmd.Flags().Bool("hostnames", false, "Just list hostnames (or include hostname:port when combined with --sockets)")
 	viewCmd.Flags().Bool("private", false, "Only show hosts with private IPs")
 	viewCmd.Flags().Bool("public", false, "Only show hosts with public IPs")
 	viewCmd.Flags().Bool("ips", false, "Just list IP addresses")

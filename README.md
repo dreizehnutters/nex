@@ -161,6 +161,12 @@ nex view ./scans/ --open --by-port --sort-by "Port;asc"
 # Scriptable comma-separated port list for follow-up nmap scans
 nmap -sV -sC -p "$(nex view fast.xml --ports-only --tcp)" -iL <(nex view fast.xml --open --ips)
 
+# Extract host:port sockets by service/script pattern (for testssl.sh, sslyze, ssh-audit, netexec, etc.)
+nex view ./scans/ --sockets ssl -o ssl-services.txt
+nex view ./scans/ --sockets ssl --hostnames          # also emits hostname:port for SNI
+nex view ./scans/ --sockets ssh,ftp --tcp --private
+nex view ./scans/ --sockets "*"                      # all strictly open sockets (IPv6 bracketed)
+
 # Pipe directly from nmap or nex diff via stdin (-)
 nmap -oX - -F 10.246.50.0/24 | nex view - --open --by-port
 nex diff ./scans-jan/ ./scans-feb/ -q -o - | nex view - --open
