@@ -220,3 +220,10 @@ Splits `.xml`, `.nmap`, and `.gnmap` scan outputs (including IPv6 hosts) into pe
 nex split -p ./scans/internal-tcp -n nmap-tcp
 nex split -p ./scans/internal-udp -n nmap-udp --ignore-nmap --ignore-gnmap
 ```
+
+---
+
+### Part of the Toolkit
+* **Upstream:** `nmap` or [DivideAndScan](https://github.com/dreizehnutters/DivideAndScan) (multi-pass Nmap XML)
+* **This tool:** Lossless Nmap XML merging, retest diffing, terminal triage, and URL/socket extraction.
+* **Downstream:** [NmapView](https://github.com/dreizehnutters/NmapView) (offline HTML report) · [vide](https://github.com/dreizehnutters/vide) (automated web/TLS/SSH follow-up)
