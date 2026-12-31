@@ -218,6 +218,35 @@ https://web6.corp.local:8080
 
 ---
 
+### `nex tls` — Extract TLS & STARTTLS Targets (`testssl.sh --file`)
+
+Extracts strictly `open` TCP direct-TLS (`host:port`) and STARTTLS (`--starttls <proto> host:port`) targets in the batch format accepted directly by `testssl.sh --file` (feeding straight into TLSView). Properly classifies STARTTLS services (`smtp`/`submission`, `pop3`, `imap`, `ftp`, `ldap`, `postgres`, `mysql`, `xmpp`, `nntp`, `lmtp`, `sieve`) even when Nmap's `ssl-cert` / `ssl-enum-ciphers` scripts ran over STARTTLS, while emitting implicit TLS (`tunnel="ssl"`, `https`, `smtps`, `imaps`, `ldaps`, etc.) as plain `host:port` with bracketed IPv6.
+
+```bash
+# Generate a testssl.sh batch file and scan into JSON for TLSView
+nex tls ./scans/ -o tls-targets.txt
+testssl.sh --file tls-targets.txt --jsonfile-pretty tls.json
+
+# Include hostname:port entries for SNI-sensitive endpoints, or filter to STARTTLS / direct TLS
+nex tls ./scans/ --hostnames --private
+nex tls ./scans/ --starttls-only
+nex tls ./scans/ --no-starttls
+```
+
+Example output:
+```text
+10.0.0.5:465
+10.0.0.5:636
+--starttls smtp 10.0.0.5:25
+--starttls pop3 10.0.0.5:110
+--starttls imap 10.0.0.5:143
+--starttls ldap 10.0.0.5:389
+--starttls postgres 10.0.0.5:5432
+[2001:db8::10]:8443
+```
+
+---
+
 ### `nex split` — Split Multi-Host Scans Per Host
 
 Splits `.xml`, `.nmap`, and `.gnmap` scan outputs (including IPv6 hosts) into per-host files. Accepts either a positional file/prefix argument or the legacy `-p/--path` flag, and supports `-o/--out-dir` to write flat `<ip>.xml` files directly into a target directory:
