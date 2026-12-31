@@ -63,7 +63,12 @@ Examples:
 		outDir, _ := cmd.Flags().GetString("out-dir")
 		ignoreScriptsRaw, _ := cmd.Flags().GetStringSlice("ignore-scripts")
 		noScriptDiff, _ := cmd.Flags().GetBool("no-script-diff")
+		portsOnly, _ := cmd.Flags().GetBool("ports-only")
 		includeClosed, _ := cmd.Flags().GetBool("include-closed")
+		tcpOnly, _ := cmd.Flags().GetBool("tcp")
+		udpOnly, _ := cmd.Flags().GetBool("udp")
+		sctpOnly, _ := cmd.Flags().GetBool("sctp")
+		commonProtocols, _ := cmd.Flags().GetBool("common-protocols")
 		exitCode, _ := cmd.Flags().GetBool("exit-code")
 		quiet, _ := cmd.Flags().GetBool("quiet")
 
@@ -82,6 +87,30 @@ Examples:
 		currRun, _, err := nmap.MergeFiles(currFiles)
 		check(err)
 
+		var protoSet map[string]struct{}
+		if tcpOnly || udpOnly || sctpOnly {
+			protoSet = make(map[string]struct{})
+			if tcpOnly {
+				protoSet["tcp"] = struct{}{}
+			}
+			if udpOnly {
+				protoSet["udp"] = struct{}{}
+			}
+			if sctpOnly {
+				protoSet["sctp"] = struct{}{}
+			}
+		}
+
+		if !quiet && len(protoSet) == 0 && !commonProtocols {
+			onlyBase, onlyCurr := nmap.DetectProtocolMismatch(baseRun, currRun)
+			if len(onlyBase) > 0 {
+				fmt.Fprintf(os.Stderr, "[!] Warning: baseline scanned protocol(s) %s not present in current <scaninfo> (pass --common-protocols or --tcp/--udp to avoid false remediations)\n", strings.Join(onlyBase, ","))
+			}
+			if len(onlyCurr) > 0 {
+				fmt.Fprintf(os.Stderr, "[!] Warning: current scanned protocol(s) %s not present in baseline <scaninfo> (pass --common-protocols or --tcp/--udp to avoid false additions)\n", strings.Join(onlyCurr, ","))
+			}
+		}
+
 		ignoreMap := make(map[string]struct{}, len(ignoreScriptsRaw))
 		for _, id := range ignoreScriptsRaw {
 			if t := strings.TrimSpace(id); t != "" {
@@ -90,9 +119,12 @@ Examples:
 		}
 
 		diffOpts := nmap.DiffOptions{
-			IgnoreScripts: ignoreMap,
-			NoScriptDiff:  noScriptDiff,
-			IncludeClosed: includeClosed,
+			IgnoreScripts:   ignoreMap,
+			NoScriptDiff:    noScriptDiff,
+			PortsOnly:       portsOnly,
+			IncludeClosed:   includeClosed,
+			Protocols:       protoSet,
+			CommonProtocols: commonProtocols,
 		}
 
 		var stats nmap.DiffStats
@@ -135,6 +167,11 @@ func init() {
 	diffCmd.Flags().String("out-dir", "", "Write all.xml, added.xml, removed.xml, and changed.xml into this directory in one pass")
 	diffCmd.Flags().StringSlice("ignore-scripts", []string{}, "NSE script IDs to ignore when diffing (e.g. clock-skew,ssl-date)")
 	diffCmd.Flags().Bool("no-script-diff", false, "Do not diff NSE script outputs (only hosts, ports, and services)")
+	diffCmd.Flags().Bool("ports-only", false, "Diff only host and port state (ignore service/version and NSE script diffs)")
+	diffCmd.Flags().Bool("tcp", false, "Diff only TCP ports")
+	diffCmd.Flags().Bool("udp", false, "Diff only UDP ports")
+	diffCmd.Flags().Bool("sctp", false, "Diff only SCTP ports")
+	diffCmd.Flags().Bool("common-protocols", false, "Restrict diff to protocols present in both scans' <scaninfo>")
 	diffCmd.Flags().Bool("include-closed", false, "Also include transitions between non-open port states")
 	diffCmd.Flags().Bool("exit-code", false, "Exit with code 2 when differences are detected")
 	diffCmd.Flags().BoolP("quiet", "q", false, "Suppress diff stats summary on stderr")

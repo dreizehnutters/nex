@@ -2,31 +2,36 @@ package nmap
 
 import (
 	"bufio"
-	"fmt"
 	"os"
 	"regexp"
 	"strings"
-
-	"github.com/analog-substance/arsenic/pkg/host"
 )
 
 func GnmapSplit(path string, name string) error {
+	return GnmapSplitToDir(path, "", name)
+}
+
+func GnmapSplitToDir(path string, outDir string, name string) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
 
-	outputName := fmt.Sprintf("%s.gnmap", name)
-
 	doneRe := regexp.MustCompile(`# Nmap done`)
 	hostRe := regexp.MustCompile(`Host: ([0-9a-fA-F:\.]+)`)
 
-	var currentHost *host.Host
 	var lines []string
 	var header []string
 	ip := ""
 	flushed := false
+
+	flushHost := func() error {
+		if ip == "" {
+			return nil
+		}
+		return writeSplitOutput(outDir, name, ".gnmap", nil, []string{ip}, []byte(strings.Join(lines, "\n")))
+	}
 
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -35,12 +40,10 @@ func GnmapSplit(path string, name string) error {
 
 		// If we hit this string, there are no more hosts
 		if doneRe.MatchString(line) {
-			if currentHost != nil {
-				if err := writeToFile(currentHost, outputName, []byte(strings.Join(lines, "\n"))); err != nil {
-					return err
-				}
-				flushed = true
+			if err := flushHost(); err != nil {
+				return err
 			}
+			flushed = true
 			break
 		}
 
@@ -52,20 +55,12 @@ func GnmapSplit(path string, name string) error {
 
 		if match[1] != ip {
 			// Write gnmap file for current host before starting a new host
-			if currentHost != nil {
-				if err := writeToFile(currentHost, outputName, []byte(strings.Join(lines, "\n"))); err != nil {
-					return err
-				}
+			if err := flushHost(); err != nil {
+				return err
 			}
 			flushed = false
 
 			ip = match[1]
-
-			currentHost, err = getHost([]string{}, []string{ip})
-			if err != nil {
-				return err
-			}
-
 			lines = append(lines[:0], header...)
 		}
 
@@ -75,8 +70,8 @@ func GnmapSplit(path string, name string) error {
 	if err := scanner.Err(); err != nil {
 		return err
 	}
-	if !flushed && currentHost != nil {
-		if err := writeToFile(currentHost, outputName, []byte(strings.Join(lines, "\n"))); err != nil {
+	if !flushed {
+		if err := flushHost(); err != nil {
 			return err
 		}
 	}

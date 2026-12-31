@@ -121,7 +121,13 @@ nex diff \
 
 # Only diff hosts/ports/services (skip NSE script diffs) and exit 2 on changes (CI-friendly)
 nex diff ./baseline/ ./current/ --no-script-diff --exit-code -o diff.xml
+
+# Diff a quick TCP-only retest against a deep TCP+UDP+NSE baseline without false UDP/script noise
+nex diff ./baseline-full/ ./retest-tcp/ --common-protocols --ports-only -o clean-diff.xml
+nex diff ./baseline-full/ ./retest-tcp/ --tcp --no-script-diff -o tcp-diff.xml
 ```
+
+*(When baseline and current `<scaninfo>` protocols differ—for example, UDP in baseline but TCP-only in the retest—`nex diff` warns on `stderr` unless `--common-protocols` or `--tcp`/`--udp`/`--sctp` is passed.)*
 
 Example stderr diff stats:
 ```text
@@ -214,11 +220,27 @@ https://web6.corp.local:8080
 
 ### `nex split` — Split Multi-Host Scans Per Host
 
-Splits `.xml`, `.nmap`, and `.gnmap` scan outputs (including IPv6 hosts) into per-host directories:
+Splits `.xml`, `.nmap`, and `.gnmap` scan outputs (including IPv6 hosts) into per-host files. Accepts either a positional file/prefix argument or the legacy `-p/--path` flag, and supports `-o/--out-dir` to write flat `<ip>.xml` files directly into a target directory:
 
 ```bash
-nex split -p ./scans/internal-tcp -n nmap-tcp
+# Split directly into an output directory (writes ./per-host/10.0.0.1.xml, ./per-host/2001-db8--1.xml, ...)
+nex split ./scans/internal-tcp.xml -o ./per-host/
+
+# Split with a custom filename suffix (-n -> ./per-host/10.0.0.1-tcp.xml)
+nex split ./scans/internal-tcp -o ./per-host/ -n tcp
+
+# Legacy ./hosts/<ip>/recon/<name>.xml layout
 nex split -p ./scans/internal-udp -n nmap-udp --ignore-nmap --ignore-gnmap
+```
+
+---
+
+### `nex version`
+
+Print the installed `nex` version and VCS/build metadata (same as `nex --version` / `nex -v`):
+
+```bash
+nex version
 ```
 
 ---

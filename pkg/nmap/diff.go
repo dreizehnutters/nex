@@ -37,10 +37,111 @@ func ParseDiffMode(s string) (DiffMode, error) {
 
 // DiffOptions configures how baseline and current scans are compared.
 type DiffOptions struct {
-	Mode          DiffMode
-	IgnoreScripts map[string]struct{}
-	NoScriptDiff  bool
-	IncludeClosed bool
+	Mode            DiffMode
+	IgnoreScripts   map[string]struct{}
+	NoScriptDiff    bool
+	PortsOnly       bool
+	IncludeClosed   bool
+	Protocols       map[string]struct{}
+	CommonProtocols bool
+}
+
+// ScanInfoProtocols returns the set of lowercased protocols declared in r.ScanInfo.
+func ScanInfoProtocols(r *Run) map[string]struct{} {
+	out := make(map[string]struct{})
+	if r == nil {
+		return out
+	}
+	for _, si := range r.ScanInfo {
+		if p := strings.ToLower(strings.TrimSpace(si.Protocol)); p != "" {
+			out[p] = struct{}{}
+		}
+	}
+	return out
+}
+
+// DetectProtocolMismatch compares <scaninfo protocol="..."/> entries between baseline
+// and current runs. If both runs declare at least one <scaninfo>, it returns sorted
+// protocol names present only in baseline and only in current.
+func DetectProtocolMismatch(baseline, current *Run) (onlyInBase, onlyInCurr []string) {
+	baseProtos := ScanInfoProtocols(baseline)
+	currProtos := ScanInfoProtocols(current)
+	if len(baseProtos) == 0 || len(currProtos) == 0 {
+		return nil, nil
+	}
+	for p := range baseProtos {
+		if _, ok := currProtos[p]; !ok {
+			onlyInBase = append(onlyInBase, p)
+		}
+	}
+	for p := range currProtos {
+		if _, ok := baseProtos[p]; !ok {
+			onlyInCurr = append(onlyInCurr, p)
+		}
+	}
+	sort.Slice(onlyInBase, func(i, j int) bool {
+		pi, pj := ProtocolOrder(onlyInBase[i]), ProtocolOrder(onlyInBase[j])
+		if pi != pj {
+			return pi < pj
+		}
+		return onlyInBase[i] < onlyInBase[j]
+	})
+	sort.Slice(onlyInCurr, func(i, j int) bool {
+		pi, pj := ProtocolOrder(onlyInCurr[i]), ProtocolOrder(onlyInCurr[j])
+		if pi != pj {
+			return pi < pj
+		}
+		return onlyInCurr[i] < onlyInCurr[j]
+	})
+	return onlyInBase, onlyInCurr
+}
+
+func resolveDiffProtocols(baseline, current *Run, opts DiffOptions) map[string]struct{} {
+	var allowed map[string]struct{}
+	if len(opts.Protocols) > 0 {
+		allowed = make(map[string]struct{}, len(opts.Protocols))
+		for p := range opts.Protocols {
+			if t := strings.ToLower(strings.TrimSpace(p)); t != "" {
+				allowed[t] = struct{}{}
+			}
+		}
+	}
+	if opts.CommonProtocols {
+		baseProtos := ScanInfoProtocols(baseline)
+		currProtos := ScanInfoProtocols(current)
+		if len(baseProtos) > 0 && len(currProtos) > 0 {
+			common := make(map[string]struct{})
+			for p := range baseProtos {
+				if _, ok := currProtos[p]; ok {
+					common[p] = struct{}{}
+				}
+			}
+			if allowed == nil {
+				allowed = common
+			} else {
+				inter := make(map[string]struct{})
+				for p := range allowed {
+					if _, ok := common[p]; ok {
+						inter[p] = struct{}{}
+					}
+				}
+				allowed = inter
+			}
+		}
+	}
+	return allowed
+}
+
+func protoAllowed(proto string, allowed map[string]struct{}) bool {
+	if allowed == nil {
+		return true
+	}
+	p := strings.ToLower(strings.TrimSpace(proto))
+	if p == "" {
+		p = "tcp"
+	}
+	_, ok := allowed[p]
+	return ok
 }
 
 // DiffStats summarizes the differences found between baseline and current runs.
@@ -97,6 +198,13 @@ func DiffRuns(baseline, current *Run, opts DiffOptions) (*Run, DiffStats) {
 		return CompareAddr(allIPs[i], allIPs[j]) < 0
 	})
 
+	allowedProtos := resolveDiffProtocols(baseline, current, opts)
+	effOpts := opts
+	effOpts.Protocols = allowedProtos
+	if effOpts.PortsOnly {
+		effOpts.NoScriptDiff = true
+	}
+
 	var diffHosts []Host
 	for _, ip := range allIPs {
 		bHost, inBase := baseByIP[ip]
@@ -109,7 +217,10 @@ func DiffRuns(baseline, current *Run, opts DiffOptions) (*Run, DiffStats) {
 		case !baseUp && currUp:
 			// Newly active / added host (regression / new exposure).
 			if mode == DiffModeAll || mode == DiffModeAdded {
-				h, addedPorts := buildAddedHost(cHost)
+				h, addedPorts, keep := buildAddedHost(cHost, allowedProtos)
+				if !keep {
+					continue
+				}
 				stats.HostsAdded++
 				stats.PortsAdded += addedPorts
 				diffHosts = append(diffHosts, h)
@@ -118,7 +229,10 @@ func DiffRuns(baseline, current *Run, opts DiffOptions) (*Run, DiffStats) {
 		case baseUp && !currUp:
 			// Previously active host now absent or down (improvement / remediation).
 			if mode == DiffModeAll || mode == DiffModeRemoved {
-				h, removedPorts := buildRemovedHost(bHost, cHost, mode)
+				h, removedPorts, keep := buildRemovedHost(bHost, cHost, mode, allowedProtos)
+				if !keep {
+					continue
+				}
 				stats.HostsRemoved++
 				stats.PortsRemoved += removedPorts
 				diffHosts = append(diffHosts, h)
@@ -126,7 +240,7 @@ func DiffRuns(baseline, current *Run, opts DiffOptions) (*Run, DiffStats) {
 
 		case baseUp && currUp:
 			// Host present in both: diff ports, services, and scripts.
-			h, hAdded, hRemoved, hChanged, sDiffs, ok := buildChangedHost(bHost, cHost, opts)
+			h, hAdded, hRemoved, hChanged, sDiffs, ok := buildChangedHost(bHost, cHost, effOpts)
 			if ok {
 				stats.HostsChanged++
 				stats.PortsAdded += hAdded
@@ -221,13 +335,18 @@ func hostIsActive(h *Host) bool {
 	return strings.EqualFold(h.Status.State, "up") || hasOpenPorts(h)
 }
 
-func buildAddedHost(curr *Host) (Host, int) {
+func buildAddedHost(curr *Host, allowedProtos map[string]struct{}) (Host, int, bool) {
 	h := cloneHostShell(curr)
 	var outPorts []Port
 	openCount := 0
+	totalOpen := 0
 
 	for _, p := range curr.PortList() {
 		if !p.IsOpen() {
+			continue
+		}
+		totalOpen++
+		if !protoAllowed(p.Protocol, allowedProtos) {
 			continue
 		}
 		openCount++
@@ -250,6 +369,11 @@ func buildAddedHost(curr *Host) (Host, int) {
 		outPorts = append(outPorts, cp)
 	}
 
+	// If a protocol filter is active and the host only had open ports in excluded protocols, skip it.
+	if allowedProtos != nil && totalOpen > 0 && openCount == 0 {
+		return Host{}, 0, false
+	}
+
 	if len(outPorts) > 0 {
 		sortDiffPorts(outPorts)
 		h.Ports = &Ports{Ports: outPorts}
@@ -265,10 +389,10 @@ func buildAddedHost(curr *Host) (Host, int) {
 		},
 	})
 
-	return h, openCount
+	return h, openCount, true
 }
 
-func buildRemovedHost(base, curr *Host, mode DiffMode) (Host, int) {
+func buildRemovedHost(base, curr *Host, mode DiffMode, allowedProtos map[string]struct{}) (Host, int, bool) {
 	h := cloneHostShell(base)
 	if mode == DiffModeRemoved {
 		// Keep host "up" and remediated ports "open" (reason="remediated") so NmapView's
@@ -284,9 +408,14 @@ func buildRemovedHost(base, curr *Host, mode DiffMode) (Host, int) {
 
 	var outPorts []Port
 	removedCount := 0
+	totalOpen := 0
 
 	for _, p := range base.PortList() {
 		if !p.IsOpen() {
+			continue
+		}
+		totalOpen++
+		if !protoAllowed(p.Protocol, allowedProtos) {
 			continue
 		}
 		removedCount++
@@ -314,6 +443,11 @@ func buildRemovedHost(base, curr *Host, mode DiffMode) (Host, int) {
 		outPorts = append(outPorts, cp)
 	}
 
+	// If a protocol filter is active and the host only had open ports in excluded protocols, skip it.
+	if allowedProtos != nil && totalOpen > 0 && removedCount == 0 {
+		return Host{}, 0, false
+	}
+
 	if len(outPorts) > 0 {
 		sortDiffPorts(outPorts)
 		h.Ports = &Ports{Ports: outPorts}
@@ -329,7 +463,7 @@ func buildRemovedHost(base, curr *Host, mode DiffMode) (Host, int) {
 		},
 	})
 
-	return h, removedCount
+	return h, removedCount, true
 }
 
 func buildChangedHost(base, curr *Host, opts DiffOptions) (Host, int, int, int, int, bool) {
@@ -338,8 +472,8 @@ func buildChangedHost(base, curr *Host, opts DiffOptions) (Host, int, int, int, 
 		mode = DiffModeAll
 	}
 
-	basePorts := indexPorts(base)
-	currPorts := indexPorts(curr)
+	basePorts := indexPorts(base, opts.Protocols)
+	currPorts := indexPorts(curr, opts.Protocols)
 
 	keySet := make(map[portKey]struct{}, len(basePorts)+len(currPorts))
 	for k := range basePorts {
@@ -544,7 +678,7 @@ func buildChangedHost(base, curr *Host, opts DiffOptions) (Host, int, int, int, 
 	return h, addedCount, removedCount, changedCount, scriptsDiffed, true
 }
 
-func indexPorts(h *Host) map[portKey]Port {
+func indexPorts(h *Host, allowedProtos map[string]struct{}) map[portKey]Port {
 	m := make(map[portKey]Port)
 	if h == nil {
 		return m
@@ -553,6 +687,9 @@ func indexPorts(h *Host) map[portKey]Port {
 		proto := strings.ToLower(strings.TrimSpace(p.Protocol))
 		if proto == "" {
 			proto = "tcp"
+		}
+		if !protoAllowed(proto, allowedProtos) {
+			continue
 		}
 		m[portKey{proto: proto, id: p.ID}] = p
 	}
@@ -565,6 +702,10 @@ func diffOpenPort(bp, cp Port, opts DiffOptions) ([]string, int) {
 
 	if bp.State.State != cp.State.State {
 		diffs = append(diffs, fmt.Sprintf("state: %s -> %s", bp.State.State, cp.State.State))
+	}
+
+	if opts.PortsOnly {
+		return diffs, 0
 	}
 
 	bSvc := formatServiceCanonical(bp.Service)

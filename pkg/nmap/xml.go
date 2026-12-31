@@ -2,10 +2,18 @@ package nmap
 
 import (
 	"fmt"
+	"os"
 )
 
-// XMLSplit splits an Nmap XML file into one XML file per host.
+// XMLSplit splits an Nmap XML file into one XML file per host using the legacy ./hosts/ layout.
 func XMLSplit(path string, name string) error {
+	return XMLSplitToDir(path, "", name)
+}
+
+// XMLSplitToDir splits an Nmap XML file into one XML file per host.
+// When outDir is non-empty, per-host XML files are written directly into outDir;
+// otherwise the legacy ./hosts/<host>/recon/ layout is used.
+func XMLSplitToDir(path string, outDir string, name string) error {
 	run, err := ParseRunFile(path)
 	if err != nil {
 		return err
@@ -16,7 +24,7 @@ func XMLSplit(path string, name string) error {
 		if len(h.Addresses) > 0 {
 			label = h.Addresses[0].Addr
 		}
-		fmt.Printf("[+] Processing host: %s\n", label)
+		fmt.Fprintf(os.Stderr, "[+] Processing host: %s\n", label)
 
 		var rs *RunStats
 		if run.RunStats != nil {
@@ -61,12 +69,7 @@ func XMLSplit(path string, name string) error {
 			ips = append(ips, ip.String())
 		}
 
-		currentHost, err := getHost(hostnames, ips)
-		if err != nil {
-			return err
-		}
-
-		if err := writeToFile(currentHost, fmt.Sprintf("%s.xml", name), bytes); err != nil {
+		if err := writeSplitOutput(outDir, name, ".xml", hostnames, ips, bytes); err != nil {
 			return err
 		}
 	}

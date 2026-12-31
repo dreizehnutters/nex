@@ -2,30 +2,38 @@ package nmap
 
 import (
 	"bufio"
-	"fmt"
 	"os"
 	"regexp"
 	"strings"
-
-	"github.com/analog-substance/arsenic/pkg/host"
 )
 
 func NmapSplit(path string, name string) error {
+	return NmapSplitToDir(path, "", name)
+}
+
+func NmapSplitToDir(path string, outDir string, name string) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
 
-	outputName := fmt.Sprintf("%s.nmap", name)
-
 	doneRe := regexp.MustCompile(`# Nmap done`)
 	hostRe := regexp.MustCompile(`Nmap scan report for ([^ ]+)(?: \(([0-9a-fA-F:\.]+)\))?$`)
 
-	var currentHost *host.Host
+	var curHostnames []string
+	var curIP string
+	hasHost := false
 	var lines []string
 	commandLine := ""
 	flushed := false
+
+	flushHost := func() error {
+		if !hasHost {
+			return nil
+		}
+		return writeSplitOutput(outDir, name, ".nmap", curHostnames, []string{curIP}, []byte(strings.Join(lines, "\n")))
+	}
 
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -39,38 +47,30 @@ func NmapSplit(path string, name string) error {
 
 		// If we hit this string, there are no more hosts
 		if doneRe.MatchString(line) {
-			if currentHost != nil {
-				if err := writeToFile(currentHost, outputName, []byte(strings.Join(lines, "\n"))); err != nil {
-					return err
-				}
-				flushed = true
+			if err := flushHost(); err != nil {
+				return err
 			}
+			flushed = true
 			break
 		}
 
 		if hostRe.MatchString(line) {
 			// Write nmap file for current host before starting a new host
-			if currentHost != nil {
-				if err := writeToFile(currentHost, outputName, []byte(strings.Join(lines, "\n"))); err != nil {
-					return err
-				}
+			if err := flushHost(); err != nil {
+				return err
 			}
 			flushed = false
 
 			match := hostRe.FindStringSubmatch(line)
-			var hostnames []string
-			var ip string
+			curHostnames = nil
+			curIP = ""
 			if match[2] == "" {
-				ip = match[1]
+				curIP = match[1]
 			} else {
-				hostnames = []string{match[1]}
-				ip = match[2]
+				curHostnames = []string{match[1]}
+				curIP = match[2]
 			}
-
-			currentHost, err = getHost(hostnames, []string{ip})
-			if err != nil {
-				return err
-			}
+			hasHost = true
 
 			lines = []string{commandLine}
 			continue
@@ -82,8 +82,8 @@ func NmapSplit(path string, name string) error {
 	if err := scanner.Err(); err != nil {
 		return err
 	}
-	if !flushed && currentHost != nil {
-		if err := writeToFile(currentHost, outputName, []byte(strings.Join(lines, "\n"))); err != nil {
+	if !flushed {
+		if err := flushHost(); err != nil {
 			return err
 		}
 	}

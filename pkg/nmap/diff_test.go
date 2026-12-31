@@ -267,3 +267,101 @@ func TestWriteDiffDir_EmitsAllFourXMLFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestDiffRuns_ProtocolMismatch_CommonProtocols_AndPortsOnly(t *testing.T) {
+	// Deep baseline: TCP + UDP + extra NSE scripts + OpenSSH 8.2.
+	baseXML := `<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap" start="1700001000" xmloutputversion="1.05">
+  <scaninfo type="syn" protocol="tcp" numservices="2" services="22,80"/>
+  <scaninfo type="udp" protocol="udp" numservices="2" services="161,5353"/>
+  <host>
+    <status state="up"/>
+    <address addr="10.111.220.16" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="22">
+        <state state="open"/>
+        <service name="ssh" product="OpenSSH" version="8.2p1" method="probed" conf="10"/>
+        <script id="http-security-headers" output="HSTS missing"/>
+      </port>
+      <port protocol="tcp" portid="80">
+        <state state="open"/>
+        <service name="http"/>
+      </port>
+      <port protocol="udp" portid="161">
+        <state state="open"/>
+        <service name="snmp"/>
+      </port>
+    </ports>
+  </host>
+  <host>
+    <status state="up"/>
+    <address addr="10.111.220.21" addrtype="ipv4"/>
+    <ports>
+      <port protocol="udp" portid="5353">
+        <state state="open"/>
+        <service name="zeroconf"/>
+      </port>
+    </ports>
+  </host>
+</nmaprun>`
+
+	// Quick TCP-only retest: port 80 stopped, OpenSSH banner slightly different, no UDP scan, no extra NSE scripts.
+	currXML := `<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap" start="1700009000" xmloutputversion="1.05">
+  <scaninfo type="syn" protocol="tcp" numservices="2" services="22,80"/>
+  <host>
+    <status state="up"/>
+    <address addr="10.111.220.16" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="22">
+        <state state="open"/>
+        <service name="ssh" product="OpenSSH" version="8.2p1 Ubuntu" method="probed" conf="10"/>
+      </port>
+      <port protocol="tcp" portid="80">
+        <state state="closed"/>
+      </port>
+    </ports>
+  </host>
+</nmaprun>`
+
+	baseRun, err := ParseRun([]byte(baseXML))
+	if err != nil {
+		t.Fatalf("parse base: %v", err)
+	}
+	currRun, err := ParseRun([]byte(currXML))
+	if err != nil {
+		t.Fatalf("parse curr: %v", err)
+	}
+
+	// 1. DetectProtocolMismatch spots UDP only in baseline.
+	onlyBase, onlyCurr := DetectProtocolMismatch(baseRun, currRun)
+	if len(onlyBase) != 1 || onlyBase[0] != "udp" || len(onlyCurr) != 0 {
+		t.Fatalf("unexpected mismatch: onlyBase=%v onlyCurr=%v", onlyBase, onlyCurr)
+	}
+
+	// 2. CommonProtocols + PortsOnly reports ONLY the actually stopped 80/tcp port (no false UDP or service/script noise).
+	diffRun, stats := DiffRuns(baseRun, currRun, DiffOptions{
+		Mode:            DiffModeAll,
+		CommonProtocols: true,
+		PortsOnly:       true,
+	})
+	if stats.HostsRemoved != 0 || stats.HostsAdded != 0 || stats.HostsChanged != 1 {
+		t.Fatalf("expected only 1 changed host (UDP-only host skipped), got %+v", stats)
+	}
+	if stats.PortsRemoved != 1 || stats.PortsChanged != 0 || stats.PortsAdded != 0 {
+		t.Fatalf("expected only 1 remediated TCP port and 0 service/script changes, got %+v", stats)
+	}
+	if len(diffRun.Hosts) != 1 || len(diffRun.Hosts[0].PortList()) != 1 || diffRun.Hosts[0].PortList()[0].ID != 80 {
+		t.Fatalf("expected only port 80/tcp on 10.111.220.16, got %+v", diffRun.Hosts)
+	}
+
+	// 3. Explicit --tcp without PortsOnly still catches the service version change on 22/tcp while skipping UDP.
+	_, tcpStats := DiffRuns(baseRun, currRun, DiffOptions{
+		Mode:         DiffModeAll,
+		Protocols:    map[string]struct{}{"tcp": {}},
+		NoScriptDiff: true,
+	})
+	if tcpStats.PortsRemoved != 1 || tcpStats.PortsChanged != 1 || tcpStats.HostsRemoved != 0 {
+		t.Fatalf("expected 1 remediated TCP port + 1 changed TCP service, got %+v", tcpStats)
+	}
+}
