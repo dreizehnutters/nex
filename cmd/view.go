@@ -50,6 +50,7 @@ var viewCmd = &cobra.Command{
 		udpOnly, _ := cmd.Flags().GetBool("udp")
 		sctpOnly, _ := cmd.Flags().GetBool("sctp")
 		noTCPWrapped, _ := cmd.Flags().GetBool("no-tcpwrapped")
+		includeFiltered, _ := cmd.Flags().GetBool("include-filtered")
 		excludePorts, _ := cmd.Flags().GetIntSlice("exclude-ports")
 		includePorts, _ := cmd.Flags().GetIntSlice("include-ports")
 
@@ -119,6 +120,10 @@ var viewCmd = &cobra.Command{
 
 		if noTCPWrapped {
 			viewOptions = viewOptions | nmap.IgnoreTCPWrapped
+		}
+
+		if includeFiltered {
+			viewOptions = viewOptions | nmap.IncludeFiltered
 		}
 
 		if jsonOutput {
@@ -200,6 +205,7 @@ func init() {
 	viewCmd.Flags().Bool("ips", false, "Just list IP addresses")
 	viewCmd.Flags().Bool("json", false, "Print JSON")
 	viewCmd.Flags().Bool("no-tcpwrapped", false, "Do not show TCPWrapped ports")
+	viewCmd.Flags().Bool("include-filtered", false, "Also include open|filtered ports (e.g. rate-limited UDP) in tables and summaries")
 	viewCmd.Flags().IntSlice("exclude-ports", []int{}, "Exclude these ports from the output")
 	viewCmd.Flags().IntSlice("include-ports", []int{}, "Include these ports from the output")
 	viewCmd.Flags().StringSlice("exclude", []string{}, "Exclude matching hostnames or IP addresses")

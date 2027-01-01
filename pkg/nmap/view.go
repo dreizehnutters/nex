@@ -28,7 +28,24 @@ const (
 	ListIPs
 	ListHostnames
 	IgnoreTCPWrapped
+	IncludeFiltered
 )
+
+func portMatchesState(p *Port, options ViewOptions) bool {
+	if options&IncludeFiltered != 0 {
+		return p.IsOpen()
+	}
+	return p.IsStrictlyOpen()
+}
+
+func hostHasMatchingOpenPorts(h *Host, options ViewOptions) bool {
+	for _, p := range h.PortList() {
+		if portMatchesState(&p, options) {
+			return true
+		}
+	}
+	return false
+}
 
 type View struct {
 	run          *Run
@@ -230,7 +247,7 @@ func (v *View) GetHostsWithOptions(options ViewOptions) []*Host {
 			continue
 		}
 
-		hostHasOpenPorts := hasOpenPorts(h)
+		hostHasOpenPorts := hostHasMatchingOpenPorts(h, options)
 
 		if options&ViewAliveHosts != 0 && !strings.EqualFold(h.Status.State, "up") && !hostHasOpenPorts {
 			continue
@@ -240,11 +257,11 @@ func (v *View) GetHostsWithOptions(options ViewOptions) []*Host {
 			continue
 		}
 
-		if len(v.excludePorts) > 0 && v.hostOnlyHasExcludedPorts(h) {
+		if len(v.excludePorts) > 0 && v.hostOnlyHasExcludedPorts(h, options) {
 			continue
 		}
 
-		if len(v.includePorts) > 0 && !portsContains(h.PortList(), v.includePorts, options&ViewOpenPorts != 0) {
+		if len(v.includePorts) > 0 && !portsContains(h.PortList(), v.includePorts, options&ViewOpenPorts != 0, options) {
 			continue
 		}
 
@@ -254,7 +271,7 @@ func (v *View) GetHostsWithOptions(options ViewOptions) []*Host {
 	return returnHosts
 }
 
-func (v *View) hostOnlyHasExcludedPorts(host *Host) bool {
+func (v *View) hostOnlyHasExcludedPorts(host *Host, options ViewOptions) bool {
 	ports := host.PortList()
 	if len(ports) == 0 {
 		return false
@@ -262,7 +279,7 @@ func (v *View) hostOnlyHasExcludedPorts(host *Host) bool {
 
 	hasOpenExcludedPort := false
 	for _, port := range ports {
-		if port.IsOpen() {
+		if portMatchesState(&port, options) {
 			portID := int(port.ID)
 			if !slices.Contains(v.excludePorts, portID) {
 				return false
@@ -274,9 +291,9 @@ func (v *View) hostOnlyHasExcludedPorts(host *Host) bool {
 	return hasOpenExcludedPort
 }
 
-func portsContains(hostPorts []Port, portsToCheck []int, openOnly bool) bool {
+func portsContains(hostPorts []Port, portsToCheck []int, openOnly bool, options ViewOptions) bool {
 	for _, hp := range hostPorts {
-		if openOnly && !hp.IsOpen() {
+		if openOnly && !portMatchesState(&hp, options) {
 			continue
 		}
 		for _, port := range portsToCheck {
@@ -376,7 +393,7 @@ func (v *View) PrintTable(sortByArg string, options ViewOptions) {
 		var other []string
 		hadOpenPorts := false
 		for _, p := range h.PortList() {
-			if !portIsOpen(&p) {
+			if !portMatchesState(&p, options) {
 				continue
 			}
 			if !v.allowsProtocol(p.Protocol) {
@@ -577,7 +594,7 @@ func (v *View) GetOpenPortsString(options ViewOptions) string {
 
 	for _, h := range v.GetHostsWithOptions(options) {
 		for _, p := range h.PortList() {
-			if !portIsOpen(&p) || !v.allowsProtocol(p.Protocol) {
+			if !portMatchesState(&p, options) || !v.allowsProtocol(p.Protocol) {
 				continue
 			}
 			port := int(p.ID)
@@ -683,7 +700,7 @@ func (v *View) GetPortSummaries(options ViewOptions) []PortSummary {
 			continue
 		}
 		for _, p := range h.PortList() {
-			if !portIsOpen(&p) || !v.allowsProtocol(p.Protocol) {
+			if !portMatchesState(&p, options) || !v.allowsProtocol(p.Protocol) {
 				continue
 			}
 			port := int(p.ID)

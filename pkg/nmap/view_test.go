@@ -244,3 +244,44 @@ func TestView_GetSockets_SSLSMBIpv6AndClosedExclusion(t *testing.T) {
 		t.Fatalf("expected 5 open sockets for '*', got %d: %v", len(allSockets), allSockets)
 	}
 }
+
+func TestViewIncludeFiltered(t *testing.T) {
+	xmlData := `<?xml version="1.0"?>
+<nmaprun scanner="nmap">
+  <host>
+    <status state="up"/>
+    <address addr="10.0.0.1" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="80"><state state="open"/><service name="http"/></port>
+      <port protocol="udp" portid="161"><state state="open"/><service name="snmp"/></port>
+      <port protocol="udp" portid="162"><state state="open|filtered"/><service name="snmptrap"/></port>
+    </ports>
+  </host>
+</nmaprun>`
+
+	run, err := ParseRun([]byte(xmlData))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	v := NewNmapView(run)
+
+	// Default view excludes open|filtered UDP 162.
+	defaultPorts := v.GetOpenPortsString(ViewOptions(0))
+	if defaultPorts != "T:80,U:161" {
+		t.Fatalf("default ports = %q, want %q", defaultPorts, "T:80,U:161")
+	}
+	defaultSummary := v.GetPortSummaries(ViewOptions(0))
+	if len(defaultSummary) != 2 {
+		t.Fatalf("default summaries = %d, want 2 (excluding open|filtered 162)", len(defaultSummary))
+	}
+
+	// With IncludeFiltered, open|filtered UDP 162 is included.
+	withFilteredPorts := v.GetOpenPortsString(IncludeFiltered)
+	if withFilteredPorts != "T:80,U:161,162" {
+		t.Fatalf("filtered ports = %q, want %q", withFilteredPorts, "T:80,U:161,162")
+	}
+	withFilteredSummary := v.GetPortSummaries(IncludeFiltered)
+	if len(withFilteredSummary) != 3 {
+		t.Fatalf("filtered summaries = %d, want 3", len(withFilteredSummary))
+	}
+}
