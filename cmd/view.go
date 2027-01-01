@@ -54,6 +54,10 @@ var viewCmd = &cobra.Command{
 		matchOutput, _ := cmd.Flags().GetBool("match-output")
 		excludePorts, _ := cmd.Flags().GetIntSlice("exclude-ports")
 		includePorts, _ := cmd.Flags().GetIntSlice("include-ports")
+		shortPorts, _ := cmd.Flags().GetIntSlice("ports")
+		if len(shortPorts) > 0 {
+			includePorts = append(includePorts, shortPorts...)
+		}
 
 		files, err := nmap.ResolveInputFiles(args)
 		check(err)
@@ -212,6 +216,7 @@ func init() {
 	viewCmd.Flags().Bool("json", false, "Print JSON")
 	viewCmd.Flags().Bool("no-tcpwrapped", false, "Do not show TCPWrapped ports")
 	viewCmd.Flags().Bool("include-filtered", false, "Also include open|filtered ports (e.g. rate-limited UDP) in tables and summaries")
+	viewCmd.Flags().IntSliceP("ports", "p", []int{}, "Only show these ports (shorthand for --include-ports)")
 	viewCmd.Flags().IntSlice("exclude-ports", []int{}, "Exclude these ports from the output")
 	viewCmd.Flags().IntSlice("include-ports", []int{}, "Include these ports from the output")
 	viewCmd.Flags().StringSlice("exclude", []string{}, "Exclude matching hostnames or IP addresses")

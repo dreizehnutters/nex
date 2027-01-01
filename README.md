@@ -129,12 +129,14 @@ nex diff \
 # Only diff hosts/ports/services (skip NSE script diffs) and exit 2 on changes (CI-friendly)
 nex diff ./baseline/ ./current/ --no-script-diff --exit-code -o diff.xml
 
-# Diff a quick TCP-only retest against a deep TCP+UDP+NSE baseline without false UDP/script noise
-nex diff ./baseline-full/ ./retest-tcp/ --common-protocols --ports-only -o clean-diff.xml
-nex diff ./baseline-full/ ./retest-tcp/ --tcp --no-script-diff -o tcp-diff.xml
+# Diff a quick TCP-only retest against a deep TCP+UDP+NSE baseline (smart defaults handle common protocols & volatile/asymmetric scripts automatically)
+nex diff ./baseline-full/ ./retest-tcp/ -o clean-diff.xml
+
+# Force strict script diffing or include protocols only scanned on one side
+nex diff ./baseline-full/ ./retest-tcp/ --all-protocols --strict-scripts -o full-diff.xml
 ```
 
-*(When baseline and current `<scaninfo>` protocols differ—for example, UDP in baseline but TCP-only in the retest—`nex diff` warns on `stderr` unless `--common-protocols` or `--tcp`/`--udp`/`--sctp` is passed.)*
+*(By default, `nex diff` restricts to protocols present in both scans' `<scaninfo>`, ignores volatile timestamp scripts `clock-skew`/`ssl-date`/`smb2-time`, and only diffs NSE scripts that ran on both sides. Pass `--all-protocols` or `--strict-scripts` to override.)*
 
 Example stderr diff stats:
 ```text
@@ -190,7 +192,7 @@ nex view ./scans/ --open --sort-by "IP;asc"
 nex view ./scans/ --open --sort-by "Hostnames;dsc"
 
 # Filter by protocol, ports, or private/public IPs (open|filtered UDP ports are hidden by default)
-nex view ./scans/ --open --tcp --include-ports 80,443,8080 --private
+nex view ./scans/ --open --tcp -p 80,443,8080 --private
 nex view ./scans/ --open --exclude-ports 22 --exclude 10.246.50.1
 nex view ./scans/ --open --udp --include-filtered    # include rate-limited open|filtered UDP ports
 

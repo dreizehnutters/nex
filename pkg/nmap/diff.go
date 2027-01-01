@@ -35,15 +35,25 @@ func ParseDiffMode(s string) (DiffMode, error) {
 	}
 }
 
+// DefaultVolatileScripts are timestamp/clock-based NSE scripts ignored by default
+// during diffing unless StrictScripts is enabled.
+var DefaultVolatileScripts = map[string]struct{}{
+	"clock-skew": {},
+	"ssl-date":   {},
+	"smb2-time":  {},
+}
+
 // DiffOptions configures how baseline and current scans are compared.
 type DiffOptions struct {
 	Mode            DiffMode
 	IgnoreScripts   map[string]struct{}
 	NoScriptDiff    bool
+	StrictScripts   bool
 	PortsOnly       bool
 	IncludeClosed   bool
 	Protocols       map[string]struct{}
 	CommonProtocols bool
+	AllProtocols    bool
 }
 
 // ScanInfoProtocols returns the set of lowercased protocols declared in r.ScanInfo.
@@ -106,7 +116,8 @@ func resolveDiffProtocols(baseline, current *Run, opts DiffOptions) map[string]s
 			}
 		}
 	}
-	if opts.CommonProtocols {
+	useCommon := !opts.AllProtocols && (len(allowed) == 0 || opts.CommonProtocols)
+	if useCommon {
 		baseProtos := ScanInfoProtocols(baseline)
 		currProtos := ScanInfoProtocols(current)
 		if len(baseProtos) > 0 && len(currProtos) > 0 {
@@ -634,8 +645,8 @@ func buildChangedHost(base, curr *Host, opts DiffOptions) (Host, int, int, int, 
 
 	// Host script diffs (included in all / changed modes).
 	var hostScriptDiffs []string
-	if !opts.NoScriptDiff && (mode == DiffModeAll || mode == DiffModeChanged) {
-		hostScriptDiffs = diffScripts(base.HostScriptList(), curr.HostScriptList(), opts.IgnoreScripts)
+	if !opts.NoScriptDiff && !opts.PortsOnly && (mode == DiffModeAll || mode == DiffModeChanged) {
+		hostScriptDiffs = diffScripts(base.HostScriptList(), curr.HostScriptList(), opts.IgnoreScripts, opts.StrictScripts)
 		scriptsDiffed += len(hostScriptDiffs)
 	}
 
@@ -720,7 +731,7 @@ func diffOpenPort(bp, cp Port, opts DiffOptions) ([]string, int) {
 	}
 
 	if !opts.NoScriptDiff {
-		sDiffs := diffScripts(bp.Scripts, cp.Scripts, opts.IgnoreScripts)
+		sDiffs := diffScripts(bp.Scripts, cp.Scripts, opts.IgnoreScripts, opts.StrictScripts)
 		if len(sDiffs) > 0 {
 			scriptChanges = len(sDiffs)
 			diffs = append(diffs, "scripts: "+strings.Join(sDiffs, ", "))
@@ -730,17 +741,32 @@ func diffOpenPort(bp, cp Port, opts DiffOptions) ([]string, int) {
 	return diffs, scriptChanges
 }
 
-func diffScripts(baseScripts, currScripts []Script, ignore map[string]struct{}) []string {
+func diffScripts(baseScripts, currScripts []Script, ignore map[string]struct{}, strict bool) []string {
+	shouldSkip := func(id string) bool {
+		if id == "nex-diff" || id == "nex-diff-summary" {
+			return true
+		}
+		if _, skip := ignore[id]; skip {
+			return true
+		}
+		if !strict {
+			if _, volatile := DefaultVolatileScripts[id]; volatile {
+				return true
+			}
+		}
+		return false
+	}
+
 	bMap := make(map[string]Script, len(baseScripts))
 	for _, s := range baseScripts {
-		if _, skip := ignore[s.ID]; skip || s.ID == "nex-diff" || s.ID == "nex-diff-summary" {
+		if shouldSkip(s.ID) {
 			continue
 		}
 		bMap[s.ID] = s
 	}
 	cMap := make(map[string]Script, len(currScripts))
 	for _, s := range currScripts {
-		if _, skip := ignore[s.ID]; skip || s.ID == "nex-diff" || s.ID == "nex-diff-summary" {
+		if shouldSkip(s.ID) {
 			continue
 		}
 		cMap[s.ID] = s
@@ -765,9 +791,13 @@ func diffScripts(baseScripts, currScripts []Script, ignore map[string]struct{}) 
 		cs, inC := cMap[id]
 		switch {
 		case !inB && inC:
-			diffs = append(diffs, "+"+id)
+			if strict {
+				diffs = append(diffs, "+"+id)
+			}
 		case inB && !inC:
-			diffs = append(diffs, "-"+id)
+			if strict {
+				diffs = append(diffs, "-"+id)
+			}
 		case inB && inC:
 			if !scriptsEqual(bs, cs) {
 				diffs = append(diffs, "~"+id)

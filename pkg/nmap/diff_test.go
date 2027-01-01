@@ -339,11 +339,54 @@ func TestDiffRuns_ProtocolMismatch_CommonProtocols_AndPortsOnly(t *testing.T) {
 		t.Fatalf("unexpected mismatch: onlyBase=%v onlyCurr=%v", onlyBase, onlyCurr)
 	}
 
-	// 2. CommonProtocols + PortsOnly reports ONLY the actually stopped 80/tcp port (no false UDP or service/script noise).
+	// 2. Default DiffOptions{} auto-intersects common protocols AND ignores asymmetric missing script (http-security-headers).
+	defRun, defStats := DiffRuns(baseRun, currRun, DiffOptions{Mode: DiffModeAll})
+	if defStats.HostsRemoved != 0 || defStats.HostsAdded != 0 || defStats.HostsChanged != 1 {
+		t.Fatalf("default diff expected 0 removed hosts (UDP-only host skipped), got %+v", defStats)
+	}
+	if defStats.PortsRemoved != 1 || defStats.PortsChanged != 1 || defStats.PortsAdded != 0 {
+		t.Fatalf("default diff expected 1 remediated TCP port + 1 service version change, got %+v", defStats)
+	}
+	// Asymmetric script http-security-headers should NOT be reported in default smart mode.
+	for _, p := range defRun.Hosts[0].PortList() {
+		if p.ID == 22 {
+			for _, sc := range p.Scripts {
+				if sc.ID == "nex-diff" && strings.Contains(sc.Output, "http-security-headers") {
+					t.Fatalf("default diff should not flag asymmetric missing script, got %q", sc.Output)
+				}
+			}
+		}
+	}
+
+	// 3. StrictScripts flags asymmetric missing scripts, and AllProtocols includes unscanned UDP ports.
+	strictRun, strictStats := DiffRuns(baseRun, currRun, DiffOptions{
+		Mode:          DiffModeAll,
+		AllProtocols:  true,
+		StrictScripts: true,
+	})
+	if strictStats.HostsRemoved != 1 || strictStats.PortsRemoved != 3 {
+		t.Fatalf("AllProtocols expected UDP-only host + 2 UDP ports + 1 TCP port removed, got %+v", strictStats)
+	}
+	foundStrictScript := false
+	for _, h := range strictRun.Hosts {
+		for _, p := range h.PortList() {
+			if p.ID == 22 {
+				for _, sc := range p.Scripts {
+					if sc.ID == "nex-diff" && strings.Contains(sc.Output, "-http-security-headers") {
+						foundStrictScript = true
+					}
+				}
+			}
+		}
+	}
+	if !foundStrictScript {
+		t.Fatalf("StrictScripts expected -http-security-headers on port 22")
+	}
+
+	// 4. PortsOnly reports ONLY the actually stopped 80/tcp port (no false UDP or service/script noise).
 	diffRun, stats := DiffRuns(baseRun, currRun, DiffOptions{
-		Mode:            DiffModeAll,
-		CommonProtocols: true,
-		PortsOnly:       true,
+		Mode:      DiffModeAll,
+		PortsOnly: true,
 	})
 	if stats.HostsRemoved != 0 || stats.HostsAdded != 0 || stats.HostsChanged != 1 {
 		t.Fatalf("expected only 1 changed host (UDP-only host skipped), got %+v", stats)
@@ -353,15 +396,5 @@ func TestDiffRuns_ProtocolMismatch_CommonProtocols_AndPortsOnly(t *testing.T) {
 	}
 	if len(diffRun.Hosts) != 1 || len(diffRun.Hosts[0].PortList()) != 1 || diffRun.Hosts[0].PortList()[0].ID != 80 {
 		t.Fatalf("expected only port 80/tcp on 10.111.220.16, got %+v", diffRun.Hosts)
-	}
-
-	// 3. Explicit --tcp without PortsOnly still catches the service version change on 22/tcp while skipping UDP.
-	_, tcpStats := DiffRuns(baseRun, currRun, DiffOptions{
-		Mode:         DiffModeAll,
-		Protocols:    map[string]struct{}{"tcp": {}},
-		NoScriptDiff: true,
-	})
-	if tcpStats.PortsRemoved != 1 || tcpStats.PortsChanged != 1 || tcpStats.HostsRemoved != 0 {
-		t.Fatalf("expected 1 remediated TCP port + 1 changed TCP service, got %+v", tcpStats)
 	}
 }

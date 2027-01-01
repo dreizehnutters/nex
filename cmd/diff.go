@@ -63,12 +63,14 @@ Examples:
 		outDir, _ := cmd.Flags().GetString("out-dir")
 		ignoreScriptsRaw, _ := cmd.Flags().GetStringSlice("ignore-scripts")
 		noScriptDiff, _ := cmd.Flags().GetBool("no-script-diff")
+		strictScripts, _ := cmd.Flags().GetBool("strict-scripts")
 		portsOnly, _ := cmd.Flags().GetBool("ports-only")
 		includeClosed, _ := cmd.Flags().GetBool("include-closed")
 		tcpOnly, _ := cmd.Flags().GetBool("tcp")
 		udpOnly, _ := cmd.Flags().GetBool("udp")
 		sctpOnly, _ := cmd.Flags().GetBool("sctp")
 		commonProtocols, _ := cmd.Flags().GetBool("common-protocols")
+		allProtocols, _ := cmd.Flags().GetBool("all-protocols")
 		exitCode, _ := cmd.Flags().GetBool("exit-code")
 		quiet, _ := cmd.Flags().GetBool("quiet")
 
@@ -101,13 +103,17 @@ Examples:
 			}
 		}
 
-		if !quiet && len(protoSet) == 0 && !commonProtocols {
+		if !quiet && len(protoSet) == 0 && !allProtocols {
 			onlyBase, onlyCurr := nmap.DetectProtocolMismatch(baseRun, currRun)
-			if len(onlyBase) > 0 {
-				fmt.Fprintf(os.Stderr, "[!] Warning: baseline scanned protocol(s) %s not present in current <scaninfo> (pass --common-protocols or --tcp/--udp to avoid false remediations)\n", strings.Join(onlyBase, ","))
-			}
-			if len(onlyCurr) > 0 {
-				fmt.Fprintf(os.Stderr, "[!] Warning: current scanned protocol(s) %s not present in baseline <scaninfo> (pass --common-protocols or --tcp/--udp to avoid false additions)\n", strings.Join(onlyCurr, ","))
+			if len(onlyBase) > 0 || len(onlyCurr) > 0 {
+				var skipped []string
+				if len(onlyBase) > 0 {
+					skipped = append(skipped, fmt.Sprintf("baseline-only: %s", strings.Join(onlyBase, ",")))
+				}
+				if len(onlyCurr) > 0 {
+					skipped = append(skipped, fmt.Sprintf("current-only: %s", strings.Join(onlyCurr, ",")))
+				}
+				fmt.Fprintf(os.Stderr, "[*] Diffing common protocol(s) only (skipping %s; pass --all-protocols to include)\n", strings.Join(skipped, "; "))
 			}
 		}
 
@@ -121,10 +127,12 @@ Examples:
 		diffOpts := nmap.DiffOptions{
 			IgnoreScripts:   ignoreMap,
 			NoScriptDiff:    noScriptDiff,
+			StrictScripts:   strictScripts,
 			PortsOnly:       portsOnly,
 			IncludeClosed:   includeClosed,
 			Protocols:       protoSet,
 			CommonProtocols: commonProtocols,
+			AllProtocols:    allProtocols,
 		}
 
 		var stats nmap.DiffStats
@@ -165,13 +173,15 @@ func init() {
 	diffCmd.Flags().StringP("mode", "m", "all", "Diff mode: all, added, removed, changed")
 	diffCmd.Flags().StringP("output", "o", "nmap-diff.xml", "Output path for diff XML (use '-' for stdout)")
 	diffCmd.Flags().String("out-dir", "", "Write all.xml, added.xml, removed.xml, and changed.xml into this directory in one pass")
-	diffCmd.Flags().StringSlice("ignore-scripts", []string{}, "NSE script IDs to ignore when diffing (e.g. clock-skew,ssl-date)")
+	diffCmd.Flags().StringSlice("ignore-scripts", []string{}, "Additional NSE script IDs to ignore when diffing (clock-skew, ssl-date, smb2-time are ignored by default)")
 	diffCmd.Flags().Bool("no-script-diff", false, "Do not diff NSE script outputs (only hosts, ports, and services)")
+	diffCmd.Flags().Bool("strict-scripts", false, "Also flag scripts present on only one side and include volatile scripts (clock-skew, ssl-date, smb2-time)")
 	diffCmd.Flags().Bool("ports-only", false, "Diff only host and port state (ignore service/version and NSE script diffs)")
 	diffCmd.Flags().Bool("tcp", false, "Diff only TCP ports")
 	diffCmd.Flags().Bool("udp", false, "Diff only UDP ports")
 	diffCmd.Flags().Bool("sctp", false, "Diff only SCTP ports")
-	diffCmd.Flags().Bool("common-protocols", false, "Restrict diff to protocols present in both scans' <scaninfo>")
+	diffCmd.Flags().Bool("common-protocols", false, "Restrict diff to protocols present in both scans' <scaninfo> (default when both declare <scaninfo>)")
+	diffCmd.Flags().Bool("all-protocols", false, "Diff all protocols even when one scan did not scan a protocol in <scaninfo>")
 	diffCmd.Flags().Bool("include-closed", false, "Also include transitions between non-open port states")
 	diffCmd.Flags().Bool("exit-code", false, "Exit with code 2 when differences are detected")
 	diffCmd.Flags().BoolP("quiet", "q", false, "Suppress diff stats summary on stderr")
