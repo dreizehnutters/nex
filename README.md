@@ -4,9 +4,16 @@ Nex is an Nmap XML companion CLI (built to pair cleanly with [NmapView](https://
 
 ## Installation
 
-Nex requires Go 1.23+.
+### Pre-built static binaries (no Go required)
+Download the latest `linux`, `darwin`, or `windows` (`x86_64` / `arm64`) archive from [GitHub Releases](https://github.com/dreizehnutters/nex/releases/latest):
 
-### Install directly with `go install`
+```bash
+# Example: Linux x86_64
+curl -sSL https://github.com/dreizehnutters/nex/releases/latest/download/nex_Linux_x86_64.tar.gz | tar -xz nex
+chmod +x nex && sudo mv nex /usr/local/bin/
+```
+
+### Install directly with `go install` (Go 1.23+)
 ```bash
 go install github.com/dreizehnutters/nex@latest
 ```
