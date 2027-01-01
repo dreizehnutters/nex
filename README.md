@@ -182,9 +182,10 @@ nex diff ./scans-jan/ ./scans-feb/ -q -o - | nex view - --open
 nex view ./scans/ --open --sort-by "IP;asc"
 nex view ./scans/ --open --sort-by "Hostnames;dsc"
 
-# Filter by protocol, ports, or private/public IPs
+# Filter by protocol, ports, or private/public IPs (open|filtered UDP ports are hidden by default)
 nex view ./scans/ --open --tcp --include-ports 80,443,8080 --private
 nex view ./scans/ --open --exclude-ports 22 --exclude 10.246.50.1
+nex view ./scans/ --open --udp --include-filtered    # include rate-limited open|filtered UDP ports
 
 # Extract clean newline-separated target lists or JSON for scripting
 nex view ./scans/ --open --ips > live-ips.txt
