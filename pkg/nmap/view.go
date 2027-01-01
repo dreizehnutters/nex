@@ -29,6 +29,7 @@ const (
 	ListHostnames
 	IgnoreTCPWrapped
 	IncludeFiltered
+	MatchScriptOutput
 )
 
 func portMatchesState(p *Port, options ViewOptions) bool {
@@ -908,6 +909,7 @@ func wrapStrings(items []string, maxWidth int) string {
 // entries are also emitted (useful for SNI-sensitive TLS scanners).
 func (v *View) GetSockets(patterns []string, includeHostnames bool, options ViewOptions) []string {
 	ignoreTCPWrapped := options&IgnoreTCPWrapped != 0
+	matchOutput := options&MatchScriptOutput != 0
 	normPatterns := make([]string, 0, len(patterns))
 	for _, p := range patterns {
 		if t := strings.ToLower(strings.TrimSpace(p)); t != "" {
@@ -947,7 +949,7 @@ func (v *View) GetSockets(patterns []string, includeHostnames bool, options View
 			if ignoreTCPWrapped && strings.EqualFold(p.ServiceName(), "tcpwrapped") {
 				continue
 			}
-			if !portMatchesSocketPatterns(p, normPatterns) {
+			if !portMatchesSocketPatterns(p, normPatterns, matchOutput) {
 				continue
 			}
 
@@ -996,19 +998,19 @@ func (v *View) GetSockets(patterns []string, includeHostnames bool, options View
 	return out
 }
 
-func portMatchesSocketPatterns(p Port, patterns []string) bool {
+func portMatchesSocketPatterns(p Port, patterns []string, matchOutput bool) bool {
 	for _, pat := range patterns {
 		if pat == "*" || pat == "all" {
 			return true
 		}
-		if portMatchesOneSocketPattern(p, pat) {
+		if portMatchesOneSocketPattern(p, pat, matchOutput) {
 			return true
 		}
 	}
 	return false
 }
 
-func portMatchesOneSocketPattern(p Port, pat string) bool {
+func portMatchesOneSocketPattern(p Port, pat string, matchOutput bool) bool {
 	var values []string
 	var svcName string
 	var tunnel string
@@ -1031,6 +1033,11 @@ func portMatchesOneSocketPattern(p Port, pat string) bool {
 		if id != "" {
 			scriptIDs = append(scriptIDs, id)
 			values = append(values, id)
+		}
+		if matchOutput {
+			if out := strings.ToLower(strings.TrimSpace(sc.Output)); out != "" {
+				values = append(values, out)
+			}
 		}
 	}
 

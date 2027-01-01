@@ -51,6 +51,7 @@ var viewCmd = &cobra.Command{
 		sctpOnly, _ := cmd.Flags().GetBool("sctp")
 		noTCPWrapped, _ := cmd.Flags().GetBool("no-tcpwrapped")
 		includeFiltered, _ := cmd.Flags().GetBool("include-filtered")
+		matchOutput, _ := cmd.Flags().GetBool("match-output")
 		excludePorts, _ := cmd.Flags().GetIntSlice("exclude-ports")
 		includePorts, _ := cmd.Flags().GetIntSlice("include-ports")
 
@@ -126,6 +127,10 @@ var viewCmd = &cobra.Command{
 			viewOptions = viewOptions | nmap.IncludeFiltered
 		}
 
+		if matchOutput {
+			viewOptions = viewOptions | nmap.MatchScriptOutput
+		}
+
 		if jsonOutput {
 			err = nmapView.PrintJSON(viewOptions)
 			check(err)
@@ -198,6 +203,7 @@ func init() {
 	viewCmd.Flags().Bool("by-port", false, "Group output by open port/service (PORT | PROTO | SERVICE | COUNT | HOSTS)")
 	viewCmd.Flags().Bool("ports-only", false, "Just print comma-separated open ports (for nmap -p)")
 	viewCmd.Flags().StringSlice("sockets", []string{}, "Print matching open host:port sockets by service/script pattern (e.g. 'ssl', 'ssh,ftp', or '*')")
+	viewCmd.Flags().Bool("match-output", false, "When --sockets is used, also search inside NSE script output text")
 	viewCmd.Flags().StringP("output", "o", "", "Write --sockets or --ports-only output to a file instead of stdout")
 	viewCmd.Flags().Bool("hostnames", false, "Just list hostnames (or include hostname:port when combined with --sockets)")
 	viewCmd.Flags().Bool("private", false, "Only show hosts with private IPs")

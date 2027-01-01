@@ -171,6 +171,7 @@ nmap -sV -sC -p "$(nex view fast.xml --ports-only --tcp)" -iL <(nex view fast.xm
 nex view ./scans/ --sockets ssl -o ssl-services.txt
 nex view ./scans/ --sockets ssl --hostnames          # also emits hostname:port for SNI
 nex view ./scans/ --sockets ssh,ftp --tcp --private
+nex view ./scans/ --sockets grafana --match-output   # also search inside NSE script output text
 nex view ./scans/ --sockets "*"                      # all strictly open sockets (IPv6 bracketed)
 
 # Pipe directly from nmap or nex diff via stdin (-)

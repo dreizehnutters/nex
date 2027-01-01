@@ -285,3 +285,43 @@ func TestViewIncludeFiltered(t *testing.T) {
 		t.Fatalf("filtered summaries = %d, want 3", len(withFilteredSummary))
 	}
 }
+
+func TestGetSocketsMatchScriptOutput(t *testing.T) {
+	xmlData := `<?xml version="1.0"?>
+<nmaprun scanner="nmap">
+  <host>
+    <status state="up"/>
+    <address addr="10.0.0.10" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="3000">
+        <state state="open"/>
+        <service name="http" product="nginx"/>
+        <script id="http-title" output="Grafana Dashboard"/>
+      </port>
+      <port protocol="tcp" portid="80">
+        <state state="open"/>
+        <service name="http" product="nginx"/>
+        <script id="http-title" output="Welcome"/>
+      </port>
+    </ports>
+  </host>
+</nmaprun>`
+
+	run, err := ParseRun([]byte(xmlData))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	v := NewNmapView(run)
+
+	// Without MatchScriptOutput, script output text is not matched.
+	without := v.GetSockets([]string{"grafana"}, false, ViewOptions(0))
+	if len(without) != 0 {
+		t.Fatalf("without MatchScriptOutput = %v, want empty", without)
+	}
+
+	// With MatchScriptOutput, script output text matches port 3000 only.
+	with := v.GetSockets([]string{"grafana"}, false, MatchScriptOutput)
+	if len(with) != 1 || with[0] != "10.0.0.10:3000" {
+		t.Fatalf("with MatchScriptOutput = %v, want [10.0.0.10:3000]", with)
+	}
+}
