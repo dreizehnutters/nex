@@ -146,8 +146,9 @@ nex view merged.xml --sockets "asdm" --match-output
 # 10.111.220.254:8443
 # 10.111.221.36:8443
 
-# Pipe FTP hosts straight into NetExec for an anonymous login check
-nxc ftp <(nex view merged.xml --sockets ftp | cut -d: -f1 | sort -u) -u anonymous -p ''
+# Slice FTP hosts by detected service, then check anonymous access with NetExec
+nex view merged.xml --sockets ftp | cut -d: -f1 | sort -u > ftp-hosts.txt
+nxc ftp ftp-hosts.txt -u anonymous -p ''
 
 # Pipe all open sockets or scriptable port/IP lists into follow-up tools
 nex view merged.xml --sockets "*" --tcp --private
