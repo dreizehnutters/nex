@@ -111,7 +111,7 @@ nex view merged.xml --open --by-port --tcp
 nex view merged.xml --tcp -p 389,445,5000,5432,6379,11211
 nex view merged.xml --sockets ssh --hostnames -o ssh-sockets.txt
 nex view merged.xml --sockets "asdm" --match-output
-nex view merged.xml --sockets ftp | cut -d: -f1 | sort -u > ftp-hosts.txt
+nex view merged.xml --tcp -p 21 --ips > ftp-hosts.txt
 nxc ftp ftp-hosts.txt -u anonymous -p ''
 ```
 
