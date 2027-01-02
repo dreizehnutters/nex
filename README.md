@@ -86,7 +86,7 @@ See [EXAMPLES.md](EXAMPLES.md#4-retest-diffing-over-time-nex-diff) for multi-fil
 
 ### `nex view` — Terminal Tables, Port Summaries & Socket Slicing
 
-Inspect one or more XML files/directories directly in the terminal. `open|filtered` UDP ports are hidden by default (pass `--include-filtered` to include them).
+Inspect one or more XML files/directories directly in the terminal. `nex view` prints a table by default, while `--ips`, `--sockets`, and `--hostnames` emit newline-separated output for piping. `open|filtered` UDP ports are hidden by default (pass `--include-filtered` to include them).
 
 ```bash
 nex view ./scans/ --open --no-tcpwrapped
