@@ -142,6 +142,9 @@ var viewCmd = &cobra.Command{
 		}
 
 		if len(socketsPatterns) > 0 {
+			if listIPs {
+				viewOptions = viewOptions | nmap.ListIPs
+			}
 			sockets := nmapView.GetSockets(socketsPatterns, listHostnames, viewOptions)
 			var out string
 			if len(sockets) > 0 {
@@ -212,7 +215,7 @@ func init() {
 	viewCmd.Flags().Bool("hostnames", false, "Just list hostnames (or include hostname:port when combined with --sockets)")
 	viewCmd.Flags().Bool("private", false, "Only show hosts with private IPs")
 	viewCmd.Flags().Bool("public", false, "Only show hosts with public IPs")
-	viewCmd.Flags().Bool("ips", false, "Just list IP addresses")
+	viewCmd.Flags().Bool("ips", false, "Just list IP addresses (or emit bare IPs when combined with --sockets)")
 	viewCmd.Flags().Bool("json", false, "Print JSON")
 	viewCmd.Flags().Bool("no-tcpwrapped", false, "Do not show TCPWrapped ports")
 	viewCmd.Flags().Bool("include-filtered", false, "Also include open|filtered ports (e.g. rate-limited UDP) in tables and summaries")

@@ -907,9 +907,12 @@ func wrapStrings(items []string, maxWidth int) string {
 // open ports matching any of the provided service/script patterns (or "*" / "all" for all).
 // IPv6 addresses are bracketed as [addr]:port. When includeHostnames is true, hostname:port
 // entries are also emitted (useful for SNI-sensitive TLS scanners).
+// When ListIPs is set in options, deduplicated bare IP addresses (unbracketed, without :port)
+// are returned instead (ready for tools like NetExec or nmap -iL).
 func (v *View) GetSockets(patterns []string, includeHostnames bool, options ViewOptions) []string {
 	ignoreTCPWrapped := options&IgnoreTCPWrapped != 0
 	matchOutput := options&MatchScriptOutput != 0
+	ipsOnly := options&ListIPs != 0
 	normPatterns := make([]string, 0, len(patterns))
 	for _, p := range patterns {
 		if t := strings.ToLower(strings.TrimSpace(p)); t != "" {
@@ -930,7 +933,9 @@ func (v *View) GetSockets(patterns []string, includeHostnames bool, options View
 	}
 
 	ipSet := make(map[ipSocket]struct{})
+	bareIPSet := make(map[netip.Addr]struct{})
 	hostSet := make(map[hostSocket]struct{})
+	bareHostSet := make(map[string]struct{})
 
 	for _, h := range v.GetHostsWithOptions(options) {
 		ips := h.IPAddresses()
@@ -954,16 +959,46 @@ func (v *View) GetSockets(patterns []string, includeHostnames bool, options View
 			}
 
 			for _, ip := range ips {
-				ipSet[ipSocket{ip: ip, port: p.ID}] = struct{}{}
+				if ipsOnly {
+					bareIPSet[ip] = struct{}{}
+				} else {
+					ipSet[ipSocket{ip: ip, port: p.ID}] = struct{}{}
+				}
 			}
 			if includeHostnames {
 				for _, hn := range hns {
 					if name := strings.TrimSpace(hn.Name); name != "" {
-						hostSet[hostSocket{host: name, port: p.ID}] = struct{}{}
+						if ipsOnly {
+							bareHostSet[name] = struct{}{}
+						} else {
+							hostSet[hostSocket{host: name, port: p.ID}] = struct{}{}
+						}
 					}
 				}
 			}
 		}
+	}
+
+	if ipsOnly {
+		bareIPs := make([]netip.Addr, 0, len(bareIPSet))
+		for ip := range bareIPSet {
+			bareIPs = append(bareIPs, ip)
+		}
+		sort.Slice(bareIPs, func(i, j int) bool {
+			return CompareAddr(bareIPs[i], bareIPs[j]) < 0
+		})
+		bareHosts := make([]string, 0, len(bareHostSet))
+		for hn := range bareHostSet {
+			bareHosts = append(bareHosts, hn)
+		}
+		sort.Strings(bareHosts)
+
+		out := make([]string, 0, len(bareIPs)+len(bareHosts))
+		for _, ip := range bareIPs {
+			out = append(out, ip.String())
+		}
+		out = append(out, bareHosts...)
+		return out
 	}
 
 	ipList := make([]ipSocket, 0, len(ipSet))

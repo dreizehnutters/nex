@@ -325,3 +325,36 @@ func TestGetSocketsMatchScriptOutput(t *testing.T) {
 		t.Fatalf("with MatchScriptOutput = %v, want [10.0.0.10:3000]", with)
 	}
 }
+
+func TestGetSocketsListIPs(t *testing.T) {
+	xmlData := `<?xml version="1.0"?>
+<nmaprun scanner="nmap">
+  <host>
+    <status state="up"/>
+    <address addr="10.0.0.5" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="21"><state state="open"/><service name="ftp"/></port>
+      <port protocol="tcp" portid="2121"><state state="open"/><service name="ftp"/></port>
+    </ports>
+  </host>
+  <host>
+    <status state="up"/>
+    <address addr="fd00:111:221::13" addrtype="ipv6"/>
+    <ports>
+      <port protocol="tcp" portid="21"><state state="open"/><service name="ftp"/></port>
+    </ports>
+  </host>
+</nmaprun>`
+
+	run, err := ParseRun([]byte(xmlData))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	v := NewNmapView(run)
+
+	got := v.GetSockets([]string{"ftp"}, false, ListIPs)
+	want := []string{"10.0.0.5", "fd00:111:221::13"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("GetSockets(ftp, ListIPs) = %v, want %v", got, want)
+	}
+}
