@@ -104,14 +104,15 @@ Open TCP ports: 22,53,80,443,8080
 Open UDP ports: 53,161
 ```
 
-Common slices (see [EXAMPLES.md](EXAMPLES.md#2-terminal-triage--target-slicing-nex-view) for all flags & outputs):
+Common slices (`--sockets` defaults to `hostname:port` with `ip:port` fallback; add `--ips` for forced `ip:port`, `--no-ports` to omit `:port`; see [EXAMPLES.md](EXAMPLES.md#2-terminal-triage--target-slicing-nex-view) for all flags & outputs):
 
 ```bash
 nex view merged.xml --open --by-port --tcp
 nex view merged.xml --tcp -p 389,445,5000,5432,6379,11211
-nex view merged.xml --sockets ssh --hostnames -o ssh-sockets.txt
+nex view merged.xml --sockets ssh -o ssh-sockets.txt
+nex view merged.xml --sockets ssh --ips
 nex view merged.xml --sockets "asdm" --match-output
-nex view merged.xml --sockets ftp --ips > ftp-hosts.txt
+nex view merged.xml --sockets ftp --ips --no-ports -o ftp-hosts.txt
 nxc ftp ftp-hosts.txt -u anonymous -p ''
 ```
 

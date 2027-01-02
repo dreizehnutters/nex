@@ -135,23 +135,28 @@ Pass `--include-filtered` when you intentionally want to inspect `open|filtered`
 nex view merged.xml --open --udp --include-filtered
 ```
 
-### Extract sockets by service or NSE script output (`--sockets`, `--hostnames`, `--match-output`)
+### Extract sockets by service or NSE script output (`--sockets`, `--ips`, `--no-ports`, `--match-output`)
+
+By default, `--sockets` prints `hostname:port` when a host has a hostname and falls back to `ip:port` (`[ipv6]:port`) otherwise. Add `--ips` to force IP-only `ip:port` sockets, `--ips --hostnames` to emit both, or `--no-ports` to strip `:port` and IPv6 brackets for tools like `nxc` or `nmap -iL`:
 
 ```bash
-# Find every SSH endpoint across IPv4 and IPv6 (catches non-standard ports like 2222 and 7743)
-nex view merged.xml --sockets ssh --hostnames -o ssh-sockets.txt
+# Find every SSH endpoint across IPv4 and IPv6 (hostname:port with ip:port fallback; catches non-standard ports like 2222 and 7743)
+nex view merged.xml --sockets ssh -o ssh-sockets.txt
+
+# Force IP-only sockets (skipping PTR hostnames)
+nex view merged.xml --sockets ssh --ips
 
 # Search inside NSE script output text (e.g. find Cisco ASDM panels from http-title output)
-nex view merged.xml --sockets "asdm" --match-output
+nex view merged.xml --sockets "asdm" --ips --match-output
 # 10.111.220.254:8443
 # 10.111.221.36:8443
 
 # Slice FTP hosts by detected service as bare IPs (IPv4 & IPv6 safe), then check anonymous access with NetExec
-nex view merged.xml --sockets ftp --ips > ftp-hosts.txt
+nex view merged.xml --sockets ftp --ips --no-ports -o ftp-hosts.txt
 nxc ftp ftp-hosts.txt -u anonymous -p ''
 
 # Pipe all open sockets or scriptable port/IP lists into follow-up tools
-nex view merged.xml --sockets "*" --tcp --private
+nex view merged.xml --sockets "*" --ips --tcp --private
 nmap -sV -sC -p "$(nex view merged.xml --ports-only --tcp)" -iL <(nex view merged.xml --open --ips)
 nex view merged.xml --open --json | jq '.[].addresses[0].addr'
 ```

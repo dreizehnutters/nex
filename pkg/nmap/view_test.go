@@ -211,17 +211,32 @@ func TestView_GetSockets_SSLSMBIpv6AndClosedExclusion(t *testing.T) {
 	}
 	v := NewNmapView(run)
 
-	// SSL matches tunnel="ssl", ssl-cert script, and service name "https" across IPv4 & bracketed IPv6.
-	sslSockets := v.GetSockets([]string{"ssl"}, false, ViewOptions(0))
-	wantSSL := []string{"10.0.0.10:8443", "10.0.0.10:9443", "[2001:db8::5]:443"}
-	if !slices.Equal(sslSockets, wantSSL) {
-		t.Fatalf("ssl sockets mismatch:\ngot:  %v\nwant: %v", sslSockets, wantSSL)
+	// Default (--sockets ssl): prefers hostname:port when available, falls back to ip:port ([ipv6]:port).
+	sslDefault := v.GetSockets([]string{"ssl"}, false, ViewOptions(0))
+	wantSSLDefault := []string{"app.corp.local:8443", "app.corp.local:9443", "[2001:db8::5]:443"}
+	if !slices.Equal(sslDefault, wantSSLDefault) {
+		t.Fatalf("ssl default sockets mismatch:\ngot:  %v\nwant: %v", sslDefault, wantSSLDefault)
 	}
 
-	// With hostnames enabled (SNI), hostname:port entries are also emitted.
-	sslWithHosts := v.GetSockets([]string{"ssl"}, true, ViewOptions(0))
-	if !slices.Contains(sslWithHosts, "app.corp.local:8443") || !slices.Contains(sslWithHosts, "app.corp.local:9443") {
-		t.Fatalf("expected SNI hostname:port entries in %v", sslWithHosts)
+	// Forced IP-only mode (--sockets ssl --ips): ignores hostnames, keeps :port.
+	sslIPsOnly := v.GetSockets([]string{"ssl"}, false, ListIPs)
+	wantSSLIPs := []string{"10.0.0.10:8443", "10.0.0.10:9443", "[2001:db8::5]:443"}
+	if !slices.Equal(sslIPsOnly, wantSSLIPs) {
+		t.Fatalf("ssl IP-only sockets mismatch:\ngot:  %v\nwant: %v", sslIPsOnly, wantSSLIPs)
+	}
+
+	// Combining --ips and --hostnames emits both IP:port and hostname:port (useful for SNI + IP coverage).
+	sslBoth := v.GetSockets([]string{"ssl"}, true, ListIPs)
+	wantSSLBoth := []string{"app.corp.local:8443", "app.corp.local:9443", "10.0.0.10:8443", "10.0.0.10:9443", "[2001:db8::5]:443"}
+	if !slices.Equal(sslBoth, wantSSLBoth) {
+		t.Fatalf("ssl both sockets mismatch:\ngot:  %v\nwant: %v", sslBoth, wantSSLBoth)
+	}
+
+	// Hostname-only mode (--sockets ssl --hostnames): emits only hosts with hostnames.
+	sslHostsOnly := v.GetSockets([]string{"ssl"}, true, ViewOptions(0))
+	wantSSLHosts := []string{"app.corp.local:8443", "app.corp.local:9443"}
+	if !slices.Equal(sslHostsOnly, wantSSLHosts) {
+		t.Fatalf("ssl hostname-only sockets mismatch:\ngot:  %v\nwant: %v", sslHostsOnly, wantSSLHosts)
 	}
 
 	// SSH must NOT include the closed port 22 on 10.0.0.10.
@@ -231,14 +246,19 @@ func TestView_GetSockets_SSLSMBIpv6AndClosedExclusion(t *testing.T) {
 		t.Fatalf("ssh sockets mismatch:\ngot:  %v\nwant: %v", sshSockets, wantSSH)
 	}
 
-	// SMB alias matches microsoft-ds.
+	// SMB alias matches microsoft-ds (defaults to hostname:port, --ips forces ip:port).
 	smbSockets := v.GetSockets([]string{"smb"}, false, ViewOptions(0))
-	wantSMB := []string{"10.0.0.10:445"}
+	wantSMB := []string{"app.corp.local:445"}
 	if !slices.Equal(smbSockets, wantSMB) {
 		t.Fatalf("smb sockets mismatch:\ngot:  %v\nwant: %v", smbSockets, wantSMB)
 	}
+	smbIPs := v.GetSockets([]string{"smb"}, false, ListIPs)
+	wantSMBIPs := []string{"10.0.0.10:445"}
+	if !slices.Equal(smbIPs, wantSMBIPs) {
+		t.Fatalf("smb IP sockets mismatch:\ngot:  %v\nwant: %v", smbIPs, wantSMBIPs)
+	}
 
-	// Wildcard "*" returns all strictly open sockets sorted numerically.
+	// Wildcard "*" returns all strictly open sockets (hostname:port with ip:port fallback).
 	allSockets := v.GetSockets([]string{"*"}, false, ViewOptions(0))
 	if len(allSockets) != 5 {
 		t.Fatalf("expected 5 open sockets for '*', got %d: %v", len(allSockets), allSockets)
@@ -326,12 +346,13 @@ func TestGetSocketsMatchScriptOutput(t *testing.T) {
 	}
 }
 
-func TestGetSocketsListIPs(t *testing.T) {
+func TestGetSocketsNoPortsAndForcedIPs(t *testing.T) {
 	xmlData := `<?xml version="1.0"?>
 <nmaprun scanner="nmap">
   <host>
     <status state="up"/>
     <address addr="10.0.0.5" addrtype="ipv4"/>
+    <hostnames><hostname name="ftp01.internal" type="PTR"/></hostnames>
     <ports>
       <port protocol="tcp" portid="21"><state state="open"/><service name="ftp"/></port>
       <port protocol="tcp" portid="2121"><state state="open"/><service name="ftp"/></port>
@@ -352,9 +373,24 @@ func TestGetSocketsListIPs(t *testing.T) {
 	}
 	v := NewNmapView(run)
 
-	got := v.GetSockets([]string{"ftp"}, false, ListIPs)
-	want := []string{"10.0.0.5", "fd00:111:221::13"}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
-		t.Fatalf("GetSockets(ftp, ListIPs) = %v, want %v", got, want)
+	// Default --sockets ftp --no-ports: hostname when available, fallback to bare IP.
+	gotDefaultNoPorts := v.GetSockets([]string{"ftp"}, false, NoPorts)
+	wantDefaultNoPorts := []string{"ftp01.internal", "fd00:111:221::13"}
+	if !slices.Equal(gotDefaultNoPorts, wantDefaultNoPorts) {
+		t.Fatalf("GetSockets(ftp, NoPorts) = %v, want %v", gotDefaultNoPorts, wantDefaultNoPorts)
+	}
+
+	// Forced IP-only sockets (--sockets ftp --ips): ip:port / [ipv6]:port.
+	gotIPsWithPorts := v.GetSockets([]string{"ftp"}, false, ListIPs)
+	wantIPsWithPorts := []string{"10.0.0.5:21", "10.0.0.5:2121", "[fd00:111:221::13]:21"}
+	if !slices.Equal(gotIPsWithPorts, wantIPsWithPorts) {
+		t.Fatalf("GetSockets(ftp, ListIPs) = %v, want %v", gotIPsWithPorts, wantIPsWithPorts)
+	}
+
+	// Forced bare IPs (--sockets ftp --ips --no-ports): deduplicated unbracketed IPs for nxc/nmap -iL.
+	gotBareIPs := v.GetSockets([]string{"ftp"}, false, ListIPs|NoPorts)
+	wantBareIPs := []string{"10.0.0.5", "fd00:111:221::13"}
+	if !slices.Equal(gotBareIPs, wantBareIPs) {
+		t.Fatalf("GetSockets(ftp, ListIPs|NoPorts) = %v, want %v", gotBareIPs, wantBareIPs)
 	}
 }
